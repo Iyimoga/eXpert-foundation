@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     app_name: str = Field(default="eXpert", min_length=1, max_length=100)
     api_v1_prefix: str = Field(default="/api/v1", pattern=r"^/")
     allowed_dashboard_origins: str = "http://localhost:3000"
-    llm_provider: Literal["mock", "openai", "openrouter", "groq"] = "mock"
+    llm_provider: Literal["mock", "openai", "openrouter"] = "mock"
     llm_api_key: str = ""
     llm_model: str = ""
     llm_base_url: str = ""

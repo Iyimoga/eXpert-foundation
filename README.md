@@ -1,217 +1,185 @@
-# eXpert-foundation
-This is eXpert's phase 1.
+# eXpert - trustworthy website enquiry assistants
 
-# eXpert — trustworthy website assistants for organizations
+eXpert helps organizations create website assistants that answer general enquiries from approved information. A school admissions assistant is the first demonstration, not the product limit: the same foundation supports enquiries for schools, universities, training centres, tech hubs, hospitals' public information, and other organizations.
 
-**eXpert** is a multi-tenant SaaS platform for building website assistants that help visitors find reliable information from an organization's published knowledge. The first demo is a school admissions assistant. The product is intended to expand to universities, training centres, tech hubs, and carefully scoped public-information use cases for healthcare organizations.
+> eXpert answers from approved evidence, shows sources, and says when it cannot verify an answer.
 
-> Product promise: **answers grounded in sources, honest uncertainty, predictable costs, and measurable quality.**
+## Phase 1 goal
 
-This repository begins as a modular monolith. Keep the architecture simple until real usage justifies splitting services.
+Deliver a private staging version of one multi-tenant enquiry assistant. An administrator can add approved public information, test answers, and later embed a small widget on a staging website. Visitors receive grounded answers with citations or a clear abstention.
 
-## Product principles
+Phase 1 does not handle student records, patient records, private admissions decisions, medical advice, or autonomous actions.
 
-1. **Evidence first.** Retrieve approved source passages before generation. Return citations linked to the original page or document. If the evidence does not answer the question, say that the information could not be verified.
-2. **Fresh knowledge.** Record source URLs, hashes, last-checked times, ingestion status, and failures. Re-index changed content and surface stale or conflicting sources.
-3. **Affordable by design.** Use provider adapters, token limits, quotas, usage metering, caching where safe, and configurable models. Do not promise unlimited free use.
-4. **English first, language-ready.** Keep language selection/configuration explicit; later language support must be evaluated rather than assumed.
-5. **Fast setup.** A customer should be able to add a website or documents, inspect imported sources, test the assistant, and embed a small widget.
-6. **Measurable quality.** Maintain a versioned evaluation set covering answer correctness, retrieval, citations, and questions that should be declined.
-7. **Security by default.** Every tenant-owned record is authorized server-side. Public chatbot IDs are identifiers, not secrets. Provider keys never reach the browser.
+## Technology and deployment for Phase 1
 
-## Current phase and scope
+| Area | Choice | Purpose |
+|---|---|---|
+| Frontend and widget | Next.js, TypeScript, Tailwind CSS on **Render** | Dashboard and the small embeddable widget bundle. |
+| Backend | Python, FastAPI on **Render** | Authentication checks, ingestion, retrieval, chat, quotas, and LLM calls. |
+| Database, authentication, storage, vectors | **Supabase** | PostgreSQL, pgvector, Supabase Auth, Storage, and Row Level Security. |
+| Development LLM API | **OpenRouter**, using GPT-4o mini | Low-friction development testing through the server-side OpenRouter adapter. |
+| Permanent LLM API | **OpenAI GPT-4o mini** | Production model target behind the same provider interface. |
 
-### In scope
+Render hosts the eXpert application components together in Phase 1. Supabase remains a separate managed platform because it supplies the database, authentication, storage, and vector search. Never expose OpenRouter, OpenAI, Supabase secret, or database credentials in the dashboard or widget.
 
-- Multi-tenant organizations and chatbot configuration
-- Public website/PDF knowledge ingestion with safe URL and file validation
-- Retrieval-augmented generation (RAG) with source citations and abstention
-- Website chat widget and customer dashboard
-- Usage metering, plan limits, and evaluation tooling
-- Source freshness and ingestion status foundations
-- English-only visitor experience, with an extensible language setting
+## Current progress
 
-### Explicitly out of scope for the first MVP
+Completed:
 
-- Patient/student personal records or other sensitive data
-- Diagnosis, medical advice, or automated decisions affecting eligibility
-- WhatsApp, voice, email, or other channels
-- Autonomous agents that take actions on behalf of customers
-- Custom model training or microservices
-- Claims of guaranteed accuracy
+- Monorepo folders for API, dashboard, and widget
+- API settings validation, safe errors, request IDs, structured logs, and health checks
+- Versioned Supabase migration with tenant relationships and RLS policies
+- Evidence, ingestion, retrieval, evaluation, and generation contracts
+- Deterministic mock provider and server-side OpenRouter adapter
+- Initial dashboard shell and widget scaffold
+- Automated tests and Ruff checks
 
-## Architecture
+Still required before Phase 1 is complete:
 
-```mermaid
-flowchart TD
-  Visitor[Website visitor] --> Widget[Embeddable TypeScript widget]
-  Widget --> API[FastAPI public chat API]
-  Dashboard[Next.js customer dashboard] --> API
-  API --> Auth[Supabase Auth / server-side authorization]
-  API --> PG[(PostgreSQL + pgvector)]
-  API --> Storage[Supabase Storage or bounded local dev storage]
-  API --> Ingest[Ingestion and freshness service]
-  Ingest --> PG
-  API --> Retrieve[Retrieval and evidence assembly]
-  Retrieve --> PG
-  Retrieve --> LLM[Provider adapter: OpenRouter / Groq / Gemini / OpenAI]
-  LLM --> Validate[Output and citation validation]
-  Validate --> Widget
-  API --> Metrics[Usage and evaluation records]
-```
+- Apply and test the migration in a dedicated Supabase staging project
+- Supabase authentication and server-side membership authorization
+- Safe source ingestion, chunking, embeddings, and tenant-scoped retrieval
+- Public chat API with citations, abstention, quotas, rate limits, and origin checks
+- Active widget and dashboard connection to the API
+- Render staging deployment and end-to-end evaluation/security checks
 
-### Proposed repository layout
+## Local setup
 
-```text
-apps/
-  api/                 FastAPI backend (auth, ingestion, retrieval, chat, usage)
-  dashboard/           Next.js + TypeScript + Tailwind customer dashboard
-  widget/              Lightweight embeddable website chat widget
-packages/
-  shared-types/        Shared API contracts when the widget/dashboard mature
-supabase/
-  migrations/          SQL schema and row-level security policies
-  migrations/          Versioned schema and RLS policies
- docs/
-  architecture.md
-  security.md
-  evaluation.md
-  pricing.md
-  decisions/            Architecture Decision Records
- evals/
-  school_questions.jsonl
-```
-
-## Technology choices
-
-- **Dashboard and landing page:** Next.js, TypeScript, Tailwind CSS. Prefer a calm, accessible, human-feeling interface: useful empty states, clear copy, restrained colour, real hierarchy, responsive layouts, and no generic AI-gradient overload.
-- **API:** Python 3.12+ and FastAPI. Keep domain logic in services, routes thin, and external providers behind interfaces.
-- **Data/auth:** Supabase Auth + PostgreSQL + pgvector. Use migrations. Enforce organization isolation in backend authorization and database policies; never rely on UI filtering alone.
-- **Generative model for Phase 1 development:** use OpenAI GPT-4o mini through a server-side provider adapter. Keep the provider interface interchangeable and the deterministic mock available for tests. The OpenAI key must never reach the browser. OpenRouter and Groq remain possible future adapters, but are not the Phase 1 development default.
-- **Embeddings:** keep embedding provider/model configurable and record model + dimension with each index. For a zero-cost development workflow, evaluate a local sentence-transformers model; it avoids per-token embedding API fees but uses local compute. Benchmark retrieval quality before selecting production embeddings. Never change embedding dimensions/models without re-embedding the corpus.
-- **Tests and quality:** pytest, Ruff, HTTPX/TestClient, Playwright for UI tests later, plus versioned RAG evaluation questions.
-- **Version control:** Git and GitHub. Keep `.env` and real customer data out of Git.
-
-## Model API recommendation
-
-Use **OpenAI GPT-4o mini** for Phase 1 development once the live provider adapter is wired. Keep its API key only in the API environment, set token and cost limits, and evaluate it with the school question set before any pilot. The deterministic `mock` provider remains the default for local tests, so no paid key is required to run them. OpenRouter, Groq, Gemini, or other providers can be added later behind the same interface; changing provider must not change the evidence, citation, abstention, or tenant-security rules.
-
-The model must not be the source of truth. The retrieval layer supplies evidence; the model formats an answer based on that evidence; a validation layer checks that citations refer to retrieved source IDs. A model can still make mistakes, so evaluation and abstention are essential.
-
-## Expert system: should eXpert include one?
-
-Yes, but **not as a separate opaque rule engine in the first milestone**. Include a small, explicit policy/rules layer alongside RAG. Examples: do not answer from expired sources; require an authoritative source for fees/deadlines; abstain below a retrieval threshold; never provide medical diagnosis; reject unsafe URL targets; enforce tenant quotas; and escalate conflicting policies for review. These deterministic rules complement generative AI and make behaviour more predictable. A large traditional expert-system shell is unnecessary until a validated domain requires it.
-
-## Getting started
-
-### Prerequisites
+### 1. Install prerequisites
 
 - Git
 - Python 3.12 or newer
 - Node.js LTS and npm
-- A Supabase project for shared database/auth testing (local development can begin before connecting one)
-- An OpenAI API key for GPT-4o mini development when the live provider adapter is introduced
+- A Supabase staging project when you reach the database step
+- An OpenRouter development key when you reach the controlled live-generation test
 
-### Create local environment
+### 2. Create local configuration
 
-```bash
-cp .env.example .env
-python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS/Linux:
-source .venv/bin/activate
-pip install -e ".[dev]"
-uvicorn app.main:app --reload --app-dir apps/api
+```powershell
+Copy-Item .env.example .env
 ```
 
-API health check: `http://127.0.0.1:8000/health`  
-API docs during development: `http://127.0.0.1:8000/docs`
+Keep `LLM_PROVIDER=mock` at first. `.env` is private and must never be committed.
 
-The dashboard is an initial Next.js/Tailwind onboarding shell. The widget has a deliberately inert TypeScript mount point until the public chat API, rate limits, origin checks, and consent behavior are implemented.
+### 3. Create the Python environment and install dependencies
 
-### Environment variables
-
-Copy `.env.example` to `.env`. Never commit real keys. `LLM_PROVIDER=mock` lets the API run and tests pass without any paid API. Phase 1 will use `LLM_PROVIDER=openai` with `LLM_MODEL=gpt-4o-mini` after the live provider adapter is introduced. Do not put LLM keys in any `NEXT_PUBLIC_*` variable.
-
-## Quality gates before a pilot
-
-- 100-question evaluation set including questions with no answer in the corpus
-- Citation validity checks and source-link verification
-- Cross-tenant authorization tests
-- SSRF tests for private, loopback, link-local, and cloud metadata IPs, including redirects and DNS rebinding considerations
-- Upload type/size limits and parser timeouts
-- Server-side quotas, rate limiting, bounded retries, and token caps
-- Data deletion and retention procedures tested end-to-end
-- Backup/restore procedure documented and exercised
-- No public launch until security and evaluation checks pass
-
-## Run the foundation locally
-
-These steps run the code that exists today. They do not create a public assistant or connect to a production database.
-
-1. Install Python 3.12 or newer and Node.js LTS.
-2. In the repository root, copy `.env.example` to `.env`. Keep `LLM_PROVIDER=mock` for the first run.
-3. Create and activate a Python virtual environment.
-
-```bash
+```powershell
 python -m venv .venv
-# Windows PowerShell
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 ```
 
-4. Run the checks.
+### 4. Verify the foundation
 
-```bash
+```powershell
 pytest
 ruff check .
-```
-
-5. Start the API.
-
-```bash
 uvicorn app.main:app --reload --app-dir apps/api
 ```
 
-6. Open `http://127.0.0.1:8000/health`. This confirms the API process is running. It does not mean that a public website assistant is ready.
+Open these local addresses:
 
-## Production-like testing plan
+- Health check: `http://127.0.0.1:8000/health`
+- API documentation: `http://127.0.0.1:8000/docs`
 
-Use a separate **staging** environment before a real website. Never use a production Supabase project, real student records, or a production API key for this phase.
+A `404` at `http://127.0.0.1:8000/` is expected; there is no homepage route.
 
-1. Create a dedicated staging Supabase project. Save its URL, publishable key, secret key, and database URL only in the staging API environment.
-2. Review and apply the versioned migration in `supabase/migrations/` to staging. Do not apply it to production without approval and a tested rollback plan.
-3. Set `APP_ENV=staging`. When the live OpenAI adapter is added, set `LLM_PROVIDER=openai`, `LLM_MODEL=gpt-4o-mini`, and place the API key in the API host's secret manager.
-4. Deploy the dashboard, API, and widget to staging domains. Configure CORS and each chatbot's allowed origins to those exact staging domains.
-5. Add only approved public demo-school pages or documents. Never upload student data or invent school facts.
-6. Run the evaluation set, including missing-answer, conflicting-source, prompt-injection, citation, quota, and cross-tenant tests.
-7. Invite a small internal group to test the staging widget on a private staging page. Review weak answers, citations, abstentions, and errors before a public pilot.
+## Complete Phase 1 in order
 
-### What you can test now
+### Step 1 - Confirm the OpenRouter development adapter
 
-You can run the API health endpoint, unit tests, migration-content tests, dashboard shell, and mock evidence/citation policy locally.
+The adapter is implemented and unit-tested without making a paid request. When a controlled developer-only smoke test is added, update local `.env`:
 
-You cannot yet add eXpert to a live website as a working admissions assistant. The current widget is intentionally inactive, there is no public chat route, no database-backed ingestion or retrieval implementation, no live OpenAI adapter, and no staging deployment. Adding the current widget to a website would only show its setup placeholder.
+```env
+LLM_PROVIDER=openrouter
+LLM_API_KEY=your_openrouter_key
+LLM_MODEL=openai/gpt-4o-mini
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_MAX_OUTPUT_TOKENS=500
+```
 
-## Deployment decision
+Use only GPT-4o mini for this project. Keep the key server-side, cap output tokens, and record usage. Do not place this key in `NEXT_PUBLIC_*`, browser code, screenshots, or GitHub.
 
-A deployment platform has not yet been selected. The technology choices define the application layers rather than tie eXpert to one vendor. This decision must be made before a pilot because it affects secret management, regional data handling, custom domains, logging, rate limiting, cost, and operational support.
+### Step 2 - Create Supabase staging
 
-For Phase 1, use a simple staging architecture: one managed host for the Next.js dashboard and static widget, one managed container host for FastAPI, and a separate Supabase staging project for authentication, PostgreSQL, pgvector, and storage. Choose providers only after confirming their current pricing, supported regions, environment-secret controls, custom-domain support, and ability to keep the API private behind HTTPS. Keep production separate from staging from the first deployment.
+1. Create a new Supabase project named for staging, not production.
+2. Put its URL, publishable key, secret key, and database URL in local `.env` or Render's staging secret settings.
+3. Review `supabase/migrations/202610200001_initial_tenant_foundation.sql`.
+4. Apply it to staging through the Supabase CLI or controlled migration workflow.
+5. Verify that Row Level Security is enabled and that unauthenticated browser clients cannot read tenant data.
 
-## Pricing philosophy
+Never apply a migration to production until the staging migration and rollback approach have been tested.
 
-Prices in `docs/pricing.md` are hypotheses, not final promises. Price in NGN for Nigerian customers and USD for international customers, with usage ceilings and clear overage/upgrade behaviour. Review model cost, hosting, payment fees, tax, support time, and exchange-rate movement before launch. Do not make the free tier unlimited.
+### Step 3 - Add authentication and authorization
 
-## Contributing / workflow
+1. Use Supabase Auth for dashboard sign-in.
+2. Resolve the signed-in user on every protected API request.
+3. Check organization membership and role in the API before every tenant-owned read or write.
+4. Treat a public chatbot ID as a locator only, never as authorization.
+5. Add tests proving one organization cannot read or modify another organization's data.
 
-1. Create a feature branch for each change.
-2. Add tests for security-sensitive or answer-quality behaviour.
-3. Run `pytest` and `ruff check .` before merging.
-4. Use migrations for schema changes.
-5. Never include real student, patient, or customer records in fixtures.
+### Step 4 - Build safe knowledge ingestion
 
-## Status
+1. Allow authorized administrators to add approved public pages or documents only.
+2. Validate file size, file type, URL, redirects, and downloaded content.
+3. Block private, loopback, link-local, reserved, and cloud-metadata network addresses.
+4. Store source status, content hash, last checked time, ingestion error, language, and freshness metadata.
+5. Split approved text into chunks and retain source links for future citations.
 
-This is a **foundation, not a production-ready service**. The repository now has an API configuration/error/logging baseline, an unapplied Supabase schema migration with RLS, provider and pipeline contracts with a deterministic mock, an initial dashboard shell, and a widget mount-point scaffold. Authentication integration, database-backed ingestion/retrieval, public chat authorization/rate limits, real provider adapters, and end-to-end database/RLS tests are still required before real organizations are onboarded.
+### Step 5 - Add embeddings and retrieval
+
+1. Select one embedding provider, model, and dimension for staging.
+2. Record the model and dimension in `embedding_indexes`; never mix vectors with different dimensions.
+3. Embed chunks after ingestion and store vectors in pgvector.
+4. Retrieve only ready, active chunks belonging to the resolved organization and chatbot.
+5. Test relevant retrieval, cross-tenant blocking, stale-source handling, and missing-answer behaviour.
+
+### Step 6 - Build the evidence-backed chat API
+
+1. Create a public chat endpoint that accepts a public chatbot ID, visitor question, and safe conversation identifier.
+2. Resolve the chatbot server-side; enforce its status, allowed website origins, quota, and rate limit.
+3. Retrieve evidence before generation; abstain when evidence is absent, stale, weak, or conflicting.
+4. Call the configured GPT-4o mini provider with bounded evidence and token limits.
+5. Validate every returned citation against retrieved source IDs before returning the answer.
+6. Store privacy-minimized messages and usage events according to a documented retention policy.
+
+### Step 7 - Connect the dashboard and widget
+
+1. Add authenticated dashboard pages for assistants, sources, test chat, usage, and evaluation status.
+2. Show useful empty states and real source status; never fabricate analytics.
+3. Replace the widget placeholder with accessible text-only chat UI.
+4. Sanitize all rendered content and show citations as safe links.
+5. Test the widget on a private staging page before using a public website.
+
+### Step 8 - Evaluate and secure the pilot
+
+1. Expand `evals/school_questions.jsonl` into a reviewable set of at least 100 general-enquiry cases.
+2. Include answerable, missing-answer, conflicting-source, stale-source, injection, and cross-tenant cases.
+3. Measure retrieval recall, citation validity, groundedness, answer relevance, abstention, latency, and estimated cost.
+4. Run authorization, RLS, SSRF, file-validation, rate-limit, and quota tests.
+5. Do not launch publicly until the results are reviewed and accepted.
+
+### Step 9 - Deploy to Render staging
+
+1. Create a Render staging environment connected to the GitHub repository.
+2. Deploy the FastAPI service and dashboard/widget from the same repository, with separate Render services if their build requirements require it.
+3. Add secrets in Render's environment settings; never commit a real `.env` file.
+4. Point the API to the Supabase staging project and configure exact staging CORS and chatbot origins.
+5. Use a private staging domain, run the full evaluation suite, and review logs without recording secrets or unnecessary visitor content.
+
+## Before a public pilot
+
+- All Phase 1 tests pass in staging.
+- A human reviews the evaluation results and representative answers.
+- Quotas, rate limits, and output token limits are active.
+- RLS and cross-tenant tests pass.
+- Backup, restore, retention, deletion, and incident-response procedures are documented.
+- The school or organization has approved only public source material.
+
+## Security rules
+
+- Never commit `.env`, `.venv`, `node_modules`, build output, database passwords, or API keys.
+- Keep OpenRouter and OpenAI keys on the FastAPI server only.
+- Keep Supabase secret keys and `DATABASE_URL` on the server only.
+- Do not add student records, patient records, credentials, or private decisions to Phase 1.
+- Do not connect Phase 1 to a live public website until staging checks pass.
