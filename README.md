@@ -1,185 +1,104 @@
-# eXpert - trustworthy website enquiry assistants
+# eXpert - customer support assistants grounded in approved information
 
-eXpert helps organizations create website assistants that answer general enquiries from approved information. A school admissions assistant is the first demonstration, not the product limit: the same foundation supports enquiries for schools, universities, training centres, tech hubs, hospitals' public information, and other organizations.
+eXpert helps organizations answer recurring customer questions from information they approve. The first pilot is a school or training centre. Later customers may include small businesses and platform sellers such as Nestuge users. eXpert cites its sources, abstains when evidence is weak, and can route a question to a person.
 
-> eXpert answers from approved evidence, shows sources, and says when it cannot verify an answer.
+The pilot handles public/general support only. It does not process student records, make admissions decisions, expose member-only content, or perform consequential actions.
 
-## Phase 1 goal
+## Architecture baseline
 
-Deliver a private staging version of one multi-tenant enquiry assistant. An administrator can add approved public information, test answers, and later embed a small widget on a staging website. Visitors receive grounded answers with citations or a clear abstention.
-
-Phase 1 does not handle student records, patient records, private admissions decisions, medical advice, or autonomous actions.
-
-## Technology and deployment for Phase 1
-
-| Area | Choice | Purpose |
+| Area | Choice | Notes |
 |---|---|---|
-| Frontend and widget | Next.js, TypeScript, Tailwind CSS on **Render** | Dashboard and the small embeddable widget bundle. |
-| Backend | Python, FastAPI on **Render** | Authentication checks, ingestion, retrieval, chat, quotas, and LLM calls. |
-| Database, authentication, storage, vectors | **Supabase** | PostgreSQL, pgvector, Supabase Auth, Storage, and Row Level Security. |
-| Development LLM API | **OpenRouter**, using GPT-4o mini | Low-friction development testing through the server-side OpenRouter adapter. |
-| Permanent LLM API | **OpenAI GPT-4o mini** | Production model target behind the same provider interface. |
+| Dashboard/widget | Next.js static export on Azure Static Web Apps Free | Current dashboard has no server routes. Move to a container host if SSR is introduced. |
+| API | FastAPI container on Azure Container Apps Consumption | Scale-to-zero, bounded to one replica for the development deployment. |
+| Data | Azure Database for PostgreSQL Flexible Server + pgvector + RLS | Create through the Azure portal with its Free tier selected. Use a separate non-owner runtime role. |
+| Identity | Microsoft Entra External ID using OAuth 2.0 / OpenID Connect | API validates access-token signature, issuer, audience, expiry, and subject. Organization membership is checked separately. |
+| Generation | OpenAI API behind the server-side provider adapter | Mock mode remains default. OpenAI usage is billed separately from Azure. |
+| Workflow/RAG libraries | Plain Python service modules initially | LangGraph and LlamaIndex remain options; add them when durable workflows or specialized ingestion justify their added complexity. |
+| External platforms | Tenant-scoped connector framework | Nestuge starts read-only for products and public hub content. Other platforms use the same connector boundary. |
 
-Render hosts the eXpert application components together in Phase 1. Supabase remains a separate managed platform because it supplies the database, authentication, storage, and vector search. Never expose OpenRouter, OpenAI, Supabase secret, or database credentials in the dashboard or widget.
+`deployment/azure/main.bicep` provisions the API, Container Apps environment, Log Analytics workspace, and Static Web App. PostgreSQL creation is a separate portal step because the free-trial offer must be explicitly selected and is account/region dependent. The deployment also needs a GitHub Container Registry read token and Entra OpenID configuration values.
 
-## Current progress
+## Cost and free-tier notes
 
-Completed:
+Azure is the hosting target, but this is not a guarantee that all usage remains free. The Azure account currently offers a $200 credit for 30 days; Azure Container Apps and some database usage also have defined free allowances. Limits, region eligibility, and signup offers vary. OpenAI requests and email delivery can create separate bills. Check Cost Management before deployment and keep mock AI enabled for ordinary development.
 
-- Monorepo folders for API, dashboard, and widget
-- API settings validation, safe errors, request IDs, structured logs, and health checks
-- Versioned Supabase migration with tenant relationships and RLS policies
-- Evidence, ingestion, retrieval, evaluation, and generation contracts
-- Deterministic mock provider and server-side OpenRouter adapter
-- Initial dashboard shell and widget scaffold
-- Automated tests and Ruff checks
+The Container Apps environment includes Log Analytics. Its ingestion beyond the included allowance can be billed. PostgreSQL free eligibility must be selected in the portal; free usage has service, region, storage, and time limits. This scaffold uses a consumption API with zero minimum replicas and one maximum replica, so first requests can be delayed by a cold start.
 
-Still required before Phase 1 is complete:
+Do not deploy until subscription free grants, resource region, and expected charges have been reviewed. Do not switch the Azure free account to pay-as-you-go if the goal is to avoid charges after the free period.
 
-- Apply and test the migration in a dedicated Supabase staging project
-- Supabase authentication and server-side membership authorization
-- Safe source ingestion, chunking, embeddings, and tenant-scoped retrieval
-- Public chat API with citations, abstention, quotas, rate limits, and origin checks
-- Active widget and dashboard connection to the API
-- Render staging deployment and end-to-end evaluation/security checks
+## Local development
 
-## Local setup
-
-### 1. Install prerequisites
-
-- Git
-- Python 3.12 or newer
-- Node.js LTS and npm
-- A Supabase staging project when you reach the database step
-- An OpenRouter development key when you reach the controlled live-generation test
-
-### 2. Create local configuration
+Prerequisites: Git, Python 3.12+, Node.js LTS, npm, Azure CLI/Bicep only when preparing a deployment.
 
 ```powershell
 Copy-Item .env.example .env
-```
-
-Keep `LLM_PROVIDER=mock` at first. `.env` is private and must never be committed.
-
-### 3. Create the Python environment and install dependencies
-
-```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-```
-
-### 4. Verify the foundation
-
-```powershell
-pytest
-ruff check .
 uvicorn app.main:app --reload --app-dir apps/api
 ```
 
-Open these local addresses:
+Run the test suite and `ruff check .` when you are ready to verify a development change.
 
-- Health check: `http://127.0.0.1:8000/health`
-- API documentation: `http://127.0.0.1:8000/docs`
+The API uses deterministic mock generation by default. Dashboard development runs separately:
 
-A `404` at `http://127.0.0.1:8000/` is expected; there is no homepage route.
-
-## Complete Phase 1 in order
-
-### Step 1 - Confirm the OpenRouter development adapter
-
-The adapter is implemented and unit-tested without making a paid request. When a controlled developer-only smoke test is added, update local `.env`:
-
-```env
-LLM_PROVIDER=openrouter
-LLM_API_KEY=your_openrouter_key
-LLM_MODEL=openai/gpt-4o-mini
-LLM_BASE_URL=https://openrouter.ai/api/v1
-LLM_MAX_OUTPUT_TOKENS=500
+```powershell
+Set-Location apps/dashboard
+npm ci
+npm run dev
 ```
 
-Use only GPT-4o mini for this project. Keep the key server-side, cap output tokens, and record usage. Do not place this key in `NEXT_PUBLIC_*`, browser code, screenshots, or GitHub.
+For a local database, use PostgreSQL with `vector` enabled and apply the migrations in `db/migrations` in order. The database role used by the API must not own the tables and must not have `BYPASSRLS`.
 
-### Step 2 - Create Supabase staging
+## Azure deployment preparation
 
-1. Create a new Supabase project named for staging, not production.
-2. Put its URL, publishable key, secret key, and database URL in local `.env` or Render's staging secret settings.
-3. Review `supabase/migrations/202610200001_initial_tenant_foundation.sql`.
-4. Apply it to staging through the Supabase CLI or controlled migration workflow.
-5. Verify that Row Level Security is enabled and that unauthenticated browser clients cannot read tenant data.
+### 1. Confirm the subscription and region
 
-Never apply a migration to production until the staging migration and rollback approach have been tested.
+- Sign in and verify that the account shows an active Azure free subscription and its credit/offer balances.
+- Confirm Container Apps, Static Web Apps, and PostgreSQL availability and quota in the chosen region.
+- Create a dedicated development resource group and set an Azure Cost Management budget/alert.
+- Do not deploy to production from this development template.
 
-### Step 3 - Add authentication and authorization
+### 2. Create PostgreSQL using the free offer
 
-1. Use Supabase Auth for dashboard sign-in.
-2. Resolve the signed-in user on every protected API request.
-3. Check organization membership and role in the API before every tenant-owned read or write.
-4. Treat a public chatbot ID as a locator only, never as authorization.
-5. Add tests proving one organization cannot read or modify another organization's data.
+Create Azure Database for PostgreSQL Flexible Server in the portal and explicitly select **Free tier** if it is offered for the subscription and region. Choose the smallest eligible B1ms configuration, minimal storage, no high availability, and short backup retention. Do not assume a CLI/template deployment automatically opts into the free-tier offer.
 
-### Step 4 - Build safe knowledge ingestion
+Allowlist the `vector` extension in server parameters, then run `CREATE EXTENSION vector;` in the target database. Apply `db/migrations/202612150001_azure_postgres_tenant_foundation.sql`. The administrator applies the schema; the API must connect as the separate `expert_app` role created using `db/migrations/202612150002_azure_app_role.sql`. Set its password interactively and store it in a secret manager/secure deployment parameter, never in Git.
 
-1. Allow authorized administrators to add approved public pages or documents only.
-2. Validate file size, file type, URL, redirects, and downloaded content.
-3. Block private, loopback, link-local, reserved, and cloud-metadata network addresses.
-4. Store source status, content hash, last checked time, ingestion error, language, and freshness metadata.
-5. Split approved text into chunks and retain source links for future citations.
+Configure PostgreSQL firewall rules for the Container Apps environment's outbound IP addresses only. Do not enable a broad `0.0.0.0` or all-Azure-services rule. Use TLS (`sslmode=require`).
 
-### Step 5 - Add embeddings and retrieval
+### 3. Configure identity
 
-1. Select one embedding provider, model, and dimension for staging.
-2. Record the model and dimension in `embedding_indexes`; never mix vectors with different dimensions.
-3. Embed chunks after ingestion and store vectors in pgvector.
-4. Retrieve only ready, active chunks belonging to the resolved organization and chatbot.
-5. Test relevant retrieval, cross-tenant blocking, stale-source handling, and missing-answer behaviour.
+Create an Entra External ID external tenant and register the dashboard and API. Configure the dashboard with Authorization Code + PKCE. Set API access-token audience and scopes. Read the exact issuer and JWKS URL from the tenant's OpenID configuration document; provide these as `oidcIssuer`, `oidcAudience`, and `oidcJwksUrl` during deployment.
 
-### Step 6 - Build the evidence-backed chat API
+The API helper in `apps/api/app/core/identity.py` validates JWT cryptographic signature and standard claims. Every protected route must use `require_authenticated_principal`, resolve the organization membership from the database, and set the validated `sub` as PostgreSQL `app.user_sub` using `SET LOCAL` inside the same transaction. Never accept organization identity from a request body or model output. Public widget chat uses a separate public policy path, not this dashboard identity.
 
-1. Create a public chat endpoint that accepts a public chatbot ID, visitor question, and safe conversation identifier.
-2. Resolve the chatbot server-side; enforce its status, allowed website origins, quota, and rate limit.
-3. Retrieve evidence before generation; abstain when evidence is absent, stale, weak, or conflicting.
-4. Call the configured GPT-4o mini provider with bounded evidence and token limits.
-5. Validate every returned citation against retrieved source IDs before returning the answer.
-6. Store privacy-minimized messages and usage events according to a documented retention policy.
+### 4. Build and publish the API image
 
-### Step 7 - Connect the dashboard and widget
+Build `apps/api/Dockerfile` from the repository root. Push it to a private GitHub Container Registry package. Create a least-privilege package read token and provide it to Bicep as `registryReadToken` using a secure parameter file excluded from Git. `apiImage` should be the immutable image reference to deploy.
 
-1. Add authenticated dashboard pages for assistants, sources, test chat, usage, and evaluation status.
-2. Show useful empty states and real source status; never fabricate analytics.
-3. Replace the widget placeholder with accessible text-only chat UI.
-4. Sanitize all rendered content and show citations as safe links.
-5. Test the widget on a private staging page before using a public website.
+### 5. Deploy Azure resources
 
-### Step 8 - Evaluate and secure the pilot
+Use Azure CLI to create the resource group, then run a Bicep what-if before deployment. Supply secure `databaseUrl` and registry token parameters, exact dashboard origin, Entra issuer/audience/JWKS values, and image name. Confirm the what-if shows only the expected development resources before applying it.
 
-1. Expand `evals/school_questions.jsonl` into a reviewable set of at least 100 general-enquiry cases.
-2. Include answerable, missing-answer, conflicting-source, stale-source, injection, and cross-tenant cases.
-3. Measure retrieval recall, citation validity, groundedness, answer relevance, abstention, latency, and estimated cost.
-4. Run authorization, RLS, SSRF, file-validation, rate-limit, and quota tests.
-5. Do not launch publicly until the results are reviewed and accepted.
+After provisioning, deploy the dashboard's static export (`apps/dashboard/out`) to the new Static Web App using the deployment token. Configure the API's CORS allowlist to the resulting dashboard origin and the widget's target origins. Set `LLM_PROVIDER=mock` unless intentionally validating a live OpenAI connection with spend controls.
 
-### Step 9 - Deploy to Render staging
+### 6. Validate before any pilot
 
-1. Create a Render staging environment connected to the GitHub repository.
-2. Deploy the FastAPI service and dashboard/widget from the same repository, with separate Render services if their build requirements require it.
-3. Add secrets in Render's environment settings; never commit a real `.env` file.
-4. Point the API to the Supabase staging project and configure exact staging CORS and chatbot origins.
-5. Use a private staging domain, run the full evaluation suite, and review logs without recording secrets or unnecessary visitor content.
+- Apply and inspect database migrations; verify RLS and role grants.
+- Test organization A cannot read organization B's sources, chunks, conversations, handoffs, usage, or connector data.
+- Test OIDC issuer, audience, expiry, and signature failures.
+- Verify citations, abstention, origin checks, quotas, and API cold-start behavior.
+- Configure an HTTPS email provider for human handoff; do not send SMTP through ACA by default.
+- Review logs for privacy and secrets, and confirm Azure/OpenAI/email usage against budgets.
 
-## Before a public pilot
+## Current implementation state
 
-- All Phase 1 tests pass in staging.
-- A human reviews the evaluation results and representative answers.
-- Quotas, rate limits, and output token limits are active.
-- RLS and cross-tenant tests pass.
-- Backup, restore, retention, deletion, and incident-response procedures are documented.
-- The school or organization has approved only public source material.
+- FastAPI modular-monolith foundation and provider contracts
+- Deterministic mock plus OpenAI and optional OpenRouter generation adapters
+- Entra OIDC JWT validation helper
+- PostgreSQL schema adapted for validated Entra `sub` identity context and RLS
+- Azure API/Dashboard infrastructure scaffold and API Dockerfile
+- Reusable integration contracts and optional email notifier
 
-## Security rules
-
-- Never commit `.env`, `.venv`, `node_modules`, build output, database passwords, or API keys.
-- Keep OpenRouter and OpenAI keys on the FastAPI server only.
-- Keep Supabase secret keys and `DATABASE_URL` on the server only.
-- Do not add student records, patient records, credentials, or private decisions to Phase 1.
-- Do not connect Phase 1 to a live public website until staging checks pass.
+Authentication is not yet attached to tenant routes, the database repository/runtime is not implemented, and the dashboard does not yet perform sign-in. Do not expose tenant data endpoints or connect a public pilot until those pieces and the tests above are complete.

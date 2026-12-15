@@ -1,5 +1,5 @@
--- eXpert foundation schema. Apply through Supabase's migration workflow, never by hand in production.
--- Browser clients receive no policy granting direct access to chatbot or knowledge records.
+-- Azure PostgreSQL foundation schema. Allowlist the vector extension before applying.
+-- The API sets app.user_sub transaction-locally only after validating an Entra External ID token.
 
 create extension if not exists pgcrypto;
 create extension if not exists vector;
@@ -22,10 +22,10 @@ create table public.organizations (
 
 create table public.memberships (
   organization_id uuid not null references public.organizations(id) on delete cascade,
-  user_id uuid not null references auth.users(id) on delete cascade,
+  identity_subject text not null,
   role public.membership_role not null default 'viewer',
   created_at timestamptz not null default now(),
-  primary key (organization_id, user_id)
+  primary key (organization_id, identity_subject)
 );
 
 create table public.chatbots (
@@ -176,7 +176,7 @@ create or replace function public.is_organization_member(target_organization_id 
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.memberships
-    where organization_id = target_organization_id and user_id = auth.uid()
+    where organization_id = target_organization_id and identity_subject = nullif(current_setting('app.user_sub', true), '')
   );
 $$;
 
@@ -185,7 +185,7 @@ returns boolean language sql stable security definer set search_path = public as
   select exists (
     select 1 from public.memberships
     where organization_id = target_organization_id
-      and user_id = auth.uid()
+      and identity_subject = nullif(current_setting('app.user_sub', true), '')
       and role in ('owner', 'admin', 'editor')
   );
 $$;
@@ -202,7 +202,7 @@ alter table public.usage_events enable row level security;
 alter table public.evaluation_runs enable row level security;
 
 create policy organization_members_can_read on public.organizations for select using (public.is_organization_member(id));
-create policy membership_users_can_read_own on public.memberships for select using (user_id = auth.uid());
+create policy membership_users_can_read_own on public.memberships for select using (identity_subject = nullif(current_setting('app.user_sub', true), ''));
 create policy membership_admins_can_read on public.memberships for select using (public.can_manage_organization(organization_id));
 create policy membership_admins_can_manage on public.memberships for all using (public.can_manage_organization(organization_id)) with check (public.can_manage_organization(organization_id));
 
@@ -226,3 +226,5 @@ create policy usage_members_can_read on public.usage_events for select using (pu
 create policy usage_managers_can_write on public.usage_events for all using (public.can_manage_organization(organization_id)) with check (public.can_manage_organization(organization_id));
 create policy evaluation_members_can_read on public.evaluation_runs for select using (public.is_organization_member(organization_id));
 create policy evaluation_managers_can_write on public.evaluation_runs for all using (public.can_manage_organization(organization_id)) with check (public.can_manage_organization(organization_id));
+
+

@@ -11,11 +11,19 @@ apps/api/app/api/__init__.py
 apps/api/app/core/__init__.py
 apps/api/app/core/config.py
 apps/api/app/core/errors.py
+apps/api/app/core/identity.py
 apps/api/app/core/logging.py
+apps/api/app/integrations/__init__.py
+apps/api/app/integrations/contracts.py
+apps/api/app/integrations/registry.py
 apps/api/app/services/__init__.py
 apps/api/app/services/answer_generation.py
 apps/api/app/services/contracts.py
+apps/api/app/services/handoff_notifications.py
 apps/api/app/services/mock_provider.py
+apps/api/app/services/openai_provider.py
+apps/api/app/services/openrouter_provider.py
+apps/api/app/services/provider_factory.py
 apps/api/expert_api.egg-info/PKG-INFO
 apps/api/expert_api.egg-info/SOURCES.txt
 apps/api/expert_api.egg-info/dependency_links.txt
@@ -25,3 +33,4 @@ apps/api/tests/test_answer_generation.py
 apps/api/tests/test_config.py
 apps/api/tests/test_health.py
 apps/api/tests/test_migrations.py
+apps/api/tests/test_openrouter_provider.py

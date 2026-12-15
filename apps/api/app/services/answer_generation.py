@@ -1,4 +1,4 @@
-"""Evidence assembly policy shared by future OpenRouter and Groq adapters."""
+"""Evidence assembly policy shared by configured generation adapters."""
 
 from app.services.contracts import (
     GenerationRequest,

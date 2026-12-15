@@ -53,10 +53,10 @@ def build() -> None:
     ])
     story = [
         paragraph("eXpert", styles["DocumentTitle"]),
-        paragraph("Phase 1 implementation plan - trustworthy website enquiry assistants", styles["DocumentSubtitle"]),
+        paragraph("Phase 1 implementation plan - trustworthy customer support assistants", styles["DocumentSubtitle"]),
         paragraph("The goal", styles["DocumentHeading"]),
         paragraph(
-            "Phase 1 delivers a private staging version of a multi-tenant website assistant. "
+            "Phase 1 delivers a private staging version of a multi-tenant customer support assistant. "
             "It answers general enquiries from approved public information, cites the source behind an answer, "
             "and says clearly when it cannot verify something.", body),
         paragraph(
@@ -75,40 +75,40 @@ def build() -> None:
         paragraph("Phase 1 technology and deployment", styles["DocumentHeading"]),
         Table([
             [paragraph("Component", small), paragraph("Platform", small), paragraph("Role", small)],
-            [paragraph("Dashboard and widget", body), paragraph("Render", body), paragraph("Host the Next.js dashboard and distribute the embeddable widget.", body)],
-            [paragraph("API", body), paragraph("Render", body), paragraph("Run FastAPI, authorization, ingestion, retrieval, chat, quotas, and provider calls.", body)],
-            [paragraph("Database, auth, storage, vectors", body), paragraph("Supabase", body), paragraph("Provide PostgreSQL, pgvector, Supabase Auth, Storage, and Row Level Security.", body)],
-            [paragraph("Development LLM", body), paragraph("OpenRouter with GPT-4o mini", body), paragraph("Provide development-only model access through a server-side adapter.", body)],
-            [paragraph("Permanent LLM", body), paragraph("OpenAI GPT-4o mini", body), paragraph("Remain the production model target behind the same provider interface.", body)],
+            [paragraph("Dashboard", body), paragraph("Azure Static Web Apps Free", body), paragraph("Host the static Next.js dashboard.", body)],
+            [paragraph("API", body), paragraph("Azure Container Apps", body), paragraph("Run FastAPI with scale-to-zero for development.", body)],
+            [paragraph("Database and vectors", body), paragraph("Azure PostgreSQL", body), paragraph("Use PostgreSQL, pgvector, and row-level security; free tier depends on subscription and region.", body)],
+            [paragraph("Identity", body), paragraph("Entra External ID", body), paragraph("Provide OAuth 2.0 / OIDC identity; API also checks organization membership.", body)],
+            [paragraph("Development LLM", body), paragraph("Deterministic mock", body), paragraph("Keep routine development free; use a live model only for controlled quality checks.", body)],
+            [paragraph("Live LLM", body), paragraph("OpenAI API", body), paragraph("Optional server-side provider; billed separately from Azure.", body)],
         ], colWidths=[44 * mm, 47 * mm, 75 * mm], style=table_style),
         paragraph("Deployment decision", styles["DocumentHeading"]),
         paragraph(
-            "Render is the Phase 1 eXpert application host. It runs the frontend, backend, and widget from this repository. "
-            "Supabase is a separate managed dependency rather than a second eXpert application host because it supplies the database, authentication, storage, and vector search.", body),
+            "Azure is the deployment target. The Bicep scaffold provisions the API and static dashboard; PostgreSQL is created separately after confirming free-tier eligibility and region. Review subscription costs and set a budget alert before deploying.", body),
         paragraph("LLM decision", styles["DocumentHeading"]),
         paragraph(
-            "GPT-4o mini is the only Phase 1 LLM target. Development requests use OpenRouter with GPT-4o mini; the permanent provider target is direct OpenAI GPT-4o mini. Gemini and Groq are not part of this Phase 1 plan.", styles["DocumentCallout"]),
+            "Mock generation is the default. Direct OpenAI can be enabled for deliberate quality checks, with usage and cost reviewed separately from Azure. Keep the provider interface replaceable.", styles["DocumentCallout"]),
         paragraph("Key safety", styles["DocumentHeading"]),
-        paragraph("OpenRouter and OpenAI keys, Supabase secret keys, and database URLs stay only in FastAPI environment configuration or Render's secret settings. They never appear in the dashboard, widget, browser code, GitHub, or logs.", body),
+        paragraph("OpenAI keys, Entra configuration, and database URLs stay in server-side configuration or Azure secrets. They never appear in dashboard code, widget code, GitHub, or logs.", body),
         PageBreak(),
         paragraph("Completion path", styles["DocumentHeading"]),
         Table([
             [paragraph("Step", small), paragraph("Outcome", small)],
-            [paragraph("1. Foundation", body), paragraph("Run tests and health checks; verify the mock and OpenRouter adapter without exposing a key.", body)],
-            [paragraph("2. Staging data", body), paragraph("Create a Supabase staging project and apply the versioned migration after review.", body)],
-            [paragraph("3. Authorization", body), paragraph("Implement Supabase sign-in, organization roles, API-side authorization, and cross-tenant tests.", body)],
+            [paragraph("1. Foundation", body), paragraph("Run health checks; verify mock mode and review controlled live-model configuration.", body)],
+            [paragraph("2. Staging data", body), paragraph("Create an eligible Azure PostgreSQL server, enable pgvector, and apply the versioned migration after review.", body)],
+            [paragraph("3. Authorization", body), paragraph("Implement Entra sign-in, organization roles, API-side authorization, and cross-tenant tests.", body)],
             [paragraph("4. Knowledge", body), paragraph("Implement safe ingestion, chunking, configurable embeddings, source freshness, and tenant-scoped retrieval.", body)],
             [paragraph("5. Chat", body), paragraph("Create the public chat API with origin checks, quotas, rate limits, citations, and abstention.", body)],
             [paragraph("6. Experience", body), paragraph("Connect the dashboard and replace the placeholder with an accessible, text-only widget.", body)],
             [paragraph("7. Evaluation", body), paragraph("Review at least 100 enquiry cases, including missing answers, conflicts, stale sources, injection, and tenant boundaries.", body)],
-            [paragraph("8. Staging release", body), paragraph("Deploy to Render staging and test on a private website before any public pilot.", body)],
+            [paragraph("8. Staging release", body), paragraph("Deploy to Azure staging and test on a private website before any public pilot.", body)],
         ], colWidths=[43 * mm, 123 * mm], style=table_style),
         paragraph("Ready for a public pilot only when", styles["DocumentHeading"]),
         paragraph(
             "The organization has approved public sources; citations and abstentions are correct; quotas and rate limits work; RLS and authorization tests pass; staged backups, retention, deletion, and incident procedures are documented; and a human has reviewed the evaluation results.", body),
         paragraph("What happens next", styles["DocumentHeading"]),
         paragraph(
-            "Connect the tested OpenRouter adapter to a controlled developer-only backend service, then create the Supabase staging environment. "
+            "Connect the tested provider adapter to a controlled developer-only backend service, then create the Azure staging environment. "
             "Do not place the widget on a public website until ingestion, retrieval, public chat, and staging evaluation are complete.", body),
     ]
     document = SimpleDocTemplate(

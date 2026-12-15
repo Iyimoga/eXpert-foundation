@@ -15,7 +15,7 @@ logger = logging.getLogger("expert.requests")
 
 app = FastAPI(
     title=settings.app_name,
-    description="Evidence-first website assistants for organizations.",
+    description="Evidence-first customer support assistants for organizations.",
     version="0.1.0",
 )
 

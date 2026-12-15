@@ -7,6 +7,8 @@ venv/
 .ruff_cache/
 .coverage
 htmlcov/
+build/
+*.egg-info/
 
 # Node
 node_modules/
@@ -20,6 +22,8 @@ dist/
 !.env.example
 *.sqlite3
 .local-data/
+tmp/
+expert/tmp/
 
 # Editors / OS
 .vscode/

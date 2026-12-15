@@ -90,3 +90,19 @@ class EvaluationResult:
 
 class Evaluator(Protocol):
     async def evaluate(self, case: EvaluationCase) -> EvaluationResult: ...
+
+
+@dataclass(frozen=True)
+class HandoffNotification:
+    organization_id: str
+    recipient_email: str
+    organization_name: str
+    question: str
+    reason: str
+    dashboard_url: str | None = None
+
+
+class HandoffNotifier(Protocol):
+    """Notify a configured organization contact without leaking secrets or excess data."""
+
+    async def notify(self, notification: HandoffNotification) -> None: ...

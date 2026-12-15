@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Phase 1 creates a trustworthy assistant for general website enquiries. School admissions is the first example, but the platform is designed for any organization that wants answers grounded in approved public information.
+Phase 1 creates a trustworthy customer support assistant for a school or training centre, answering general enquiries from approved public information. Small businesses are a later supported segment. The platform is designed for other organizations and integrations through reusable tenant-scoped connectors.
 
 The assistant retrieves approved evidence before answering, shows citations, and abstains when evidence is insufficient. It does not make decisions for an organization or process sensitive records.
 
@@ -10,35 +10,42 @@ The assistant retrieves approved evidence before answering, shows citations, and
 
 | Component | Platform | Responsibility |
 |---|---|---|
-| Dashboard and widget | Render | Host the Next.js dashboard and distribute the small embeddable widget. |
-| API | Render | Run the FastAPI service, server-side authorization, ingestion, retrieval, chat, quotas, and provider calls. |
-| Database, auth, storage, vectors | Supabase | Managed PostgreSQL, pgvector, Supabase Auth, Storage, and Row Level Security. |
-| Development LLM | OpenRouter with GPT-4o mini | Development-only routed model access; key stays in FastAPI configuration. |
-| Permanent LLM | OpenAI GPT-4o mini | Production model target through an interchangeable server-side provider adapter. |
+| Dashboard | Azure Static Web Apps Free | Host the current static Next.js export; move to a container host if server rendering is introduced. |
+| API | Azure Container Apps Consumption | Run FastAPI with mock AI by default and scale to zero; cold starts are expected. |
+| Database | Azure Database for PostgreSQL Flexible Server Free tier, when eligible | Managed PostgreSQL with pgvector and RLS; explicitly select the offer in the portal and verify account/region eligibility. |
+| Identity | Microsoft Entra External ID | OAuth 2.0 / OIDC access tokens; API validates tokens and separately resolves organization membership. |
+| Development AI | Deterministic mock | Keeps routine development and evaluation free; use a live provider only for intentional quality checks. |
+| Live AI | Direct OpenAI API through provider adapter | Optional and disabled by default; OpenAI billing is separate from Azure. |
+| Handoff email | HTTPS email API adapter | Optional and disabled by default; configure a provider and budget before enabling. |
 
-Render hosts the eXpert application in this phase. Supabase is a required managed dependency, not a second eXpert application host.
+Azure is the deployment target. Keep mock AI as the default and confirm Azure's actual free grants, PostgreSQL eligibility, region availability, and billing alerts before deploying. This is a development baseline, not a production readiness claim. PostgreSQL free-tier selection is a separate portal step.
 
 ## Scope
 
-The pilot supports English general enquiries from approved public pages and documents. It includes organization isolation, source status, evidence-backed answers, citations, abstention, usage metering, and evaluation.
+The pilot supports English general support enquiries from approved public pages and documents. It includes organization isolation, source status, evidence-backed answers, citations, abstention, usage metering, evaluation, and email notification on human handoff.
 
-It excludes private student/patient data, medical advice, admission or eligibility decisions, autonomous actions, and unlimited usage.
+It excludes private student data, student-specific inquiries, medical advice, admissions or eligibility decisions, autonomous actions, social media pages, and unlimited usage. Nestuge is a later read-only connector, limited to approved product and public hub content; no customer, transaction, membership-only, or write access.
 
 ## Completion path
 
-1. Verify the foundation and OpenRouter adapter locally using the mock provider and automated tests.
-2. Create a separate Supabase staging project and apply the versioned migration.
-3. Implement Supabase sign-in, membership roles, and API-side authorization.
-4. Build safe ingestion, chunking, configurable embeddings, and tenant-scoped retrieval.
-5. Build the public chat endpoint with origin checks, quotas, evidence thresholds, citation validation, and abstention.
-6. Connect the dashboard and replace the widget placeholder with accessible chat UI.
-7. Evaluate at least 100 cases, including missing answers, conflicts, stale sources, prompt injection, and tenant boundaries.
-8. Deploy to Render staging, use only approved public information, and complete security and quality review before a public pilot.
+1. Implement and verify local request contracts, deterministic mock AI, and configuration defaults.
+2. Create an eligible Azure PostgreSQL development server, enable pgvector, apply the Azure migrations, and verify RLS and data ownership.
+3. Configure Entra External ID sign-in, organization membership roles, and API-side authorization before any tenant data endpoint.
+4. Build safe source ingestion, chunking, embeddings, tenant-scoped retrieval, and freshness tracking.
+5. Add an authenticated dashboard and a public chat endpoint only after secure assistant lookup, origin checks, quotas, evidence thresholds, citation validation, and abstention exist.
+6. Add handoff records and email delivery through a configurable HTTPS provider; keep the feature disabled without valid configuration.
+7. Connect the dashboard and replace the widget placeholder with accessible chat UI.
+8. Add a reusable connector framework, then implement Nestuge read-only sync for products and public hub content only.
+9. Evaluate at least 100 cases, including missing answers, conflicts, stale sources, prompt injection, visibility restrictions, tenant boundaries, email handoff, latency, and cost.
+10. Use free development hosting only for development/staging; complete security, backup, reliability, and quality review before any public pilot.
 
 ## Non-negotiable rules
 
-- GPT-4o mini is the only Phase 1 LLM target; do not add Gemini or Groq.
-- Provider keys, database URLs, and Supabase secret keys stay server-side.
+- Mock AI is the default. No live AI provider is selected until costs and quality are reviewed.
+- Provider keys and database URLs stay server-side.
 - A public chatbot ID is not authorization.
-- RLS supports, but does not replace, backend authorization.
+- PostgreSQL RLS supports, but does not replace, backend authorization.
 - A response without sufficient approved evidence must abstain.
+- Nestuge access is read-only and limited to approved products and public hub content.
+- Never ingest members-only content, customer/member records, or transaction data in the first connector.
+- Handoff email must not include unnecessary conversation content or sensitive information.
