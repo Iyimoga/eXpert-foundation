@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -29,6 +30,7 @@ class Settings(BaseSettings):
     oidc_audience: str = ""
     oidc_jwks_url: str = ""
     database_url: str = ""
+    dev_auth_subject: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
@@ -46,12 +48,29 @@ class Settings(BaseSettings):
         oidc_values = (self.oidc_issuer, self.oidc_audience, self.oidc_jwks_url)
         if any(oidc_values) and not all(oidc_values):
             raise ValueError("OIDC_ISSUER, OIDC_AUDIENCE, and OIDC_JWKS_URL must be configured together")
+        if self.dev_auth_subject and self.app_env != "development":
+            raise ValueError("DEV_AUTH_SUBJECT is allowed only when APP_ENV=development")
         return self
 
     @property
     def dashboard_origins(self) -> list[str]:
         """Configured dashboard origins, normalized for CORS middleware."""
-        return [origin.strip() for origin in self.allowed_dashboard_origins.split(",") if origin.strip()]
+        origins = [origin.strip() for origin in self.allowed_dashboard_origins.split(",") if origin.strip()]
+        if self.app_env == "development":
+            # Next.js may be opened through either loopback name or the machine's
+            # LAN address during local development. Allow only RFC1918/loopback
+            # HTTP origins on the dashboard port; production stays explicit.
+            aliases: set[str] = set()
+            for origin in origins:
+                parsed = urlsplit(origin)
+                if parsed.hostname == "localhost":
+                    aliases.add(urlunsplit((parsed.scheme, "127.0.0.1" + (f":{parsed.port}" if parsed.port else ""), parsed.path, parsed.query, parsed.fragment)))
+                elif parsed.hostname == "127.0.0.1":
+                    aliases.add(urlunsplit((parsed.scheme, "localhost" + (f":{parsed.port}" if parsed.port else ""), parsed.path, parsed.query, parsed.fragment)))
+            origins.extend(sorted(aliases - set(origins)))
+            origins.append("http://127.0.0.1:3000")
+            origins.append("http://localhost:3000")
+        return origins
 
 
 settings = Settings()

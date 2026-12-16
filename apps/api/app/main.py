@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 from time import perf_counter
 from uuid import UUID, uuid4
 
@@ -6,9 +7,24 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.sources import router as sources_router
+from app.api.workspaces import router as workspaces_router
+from app.api.answers import router as answers_router
 from app.core.config import settings
+from app.core.database import database_pool
 from app.core.errors import unhandled_exception_handler
 from app.core.logging import configure_logging
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if settings.database_url:
+        await database_pool.open()
+    try:
+        yield
+    finally:
+        if settings.database_url:
+            await database_pool.close()
 
 configure_logging()
 logger = logging.getLogger("expert.requests")
@@ -17,16 +33,28 @@ app = FastAPI(
     title=settings.app_name,
     description="Evidence-first customer support assistants for organizations.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.dashboard_origins,
+    allow_origin_regex=(
+        r"^http://(?:localhost|127\.0\.0\.1|10(?:\.\d{1,3}){3}|"
+        r"172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|"
+        r"192\.168(?:\.\d{1,3}){2}):3000$"
+        if settings.app_env == "development"
+        else None
+    ),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 app.add_exception_handler(Exception, unhandled_exception_handler)
+
+app.include_router(workspaces_router, prefix=settings.api_v1_prefix)
+app.include_router(sources_router, prefix=settings.api_v1_prefix)
+app.include_router(answers_router, prefix=settings.api_v1_prefix)
 
 
 @app.middleware("http")

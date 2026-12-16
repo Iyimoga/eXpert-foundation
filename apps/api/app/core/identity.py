@@ -43,6 +43,11 @@ async def require_authenticated_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),  # noqa: B008
 ) -> AuthenticatedPrincipal:
     """Validate a bearer access token; organization membership is checked separately."""
+    if settings.app_env == "development" and settings.dev_auth_subject and not credentials:
+        return AuthenticatedPrincipal(
+            subject=settings.dev_auth_subject,
+            claims={"sub": settings.dev_auth_subject, "development_only": True},
+        )
     if not credentials or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign-in required")
     if not settings.oidc_issuer or not settings.oidc_audience or not settings.oidc_jwks_url:

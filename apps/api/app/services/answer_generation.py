@@ -1,6 +1,9 @@
 """Evidence assembly policy shared by configured generation adapters."""
 
+from collections.abc import Sequence
+
 from app.services.contracts import (
+    Evidence,
     GenerationRequest,
     GenerationResult,
     LLMProvider,
@@ -17,6 +20,11 @@ class EvidenceBackedAnswerGenerator:
 
     async def answer(self, request: RetrievalRequest) -> GenerationResult:
         evidence = await self.retriever.retrieve(request)
+        return await self.answer_with_evidence(request, evidence)
+
+    async def answer_with_evidence(
+        self, request: RetrievalRequest, evidence: Sequence[Evidence]
+    ) -> GenerationResult:
         if len(evidence) < self.minimum_evidence:
             return GenerationResult(
                 answer=(

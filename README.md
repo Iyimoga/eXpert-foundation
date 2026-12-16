@@ -28,27 +28,42 @@ Do not deploy until subscription free grants, resource region, and expected char
 
 ## Local development
 
-Prerequisites: Git, Python 3.12+, Node.js LTS, npm, Azure CLI/Bicep only when preparing a deployment.
+Prerequisites: Git, Python 3.12+, Node.js LTS with npm, and Docker Desktop for the local PostgreSQL/pgvector service. Azure CLI/Bicep are needed only when preparing a deployment.
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
+docker compose up -d postgres
+python scripts/setup_local_database.py
+```
+
+The local database uses pgvector and a restricted `expert_app` role. `.env.example` includes local-only database credentials and a development identity for trying workspace creation. `DEV_AUTH_SUBJECT` is rejected unless `APP_ENV=development`; never set it in Azure or production.
+
+After pulling a new application change, update the local Python package and apply any new migrations with:
+
+```powershell
+pip install -e ".[dev]"
+python scripts/setup_local_database.py
+```
+
+The first source workflow accepts one public HTTPS page at a time, stores its extracted text in tenant-scoped PostgreSQL chunks, and uses PostgreSQL full-text search without paid embeddings. It rejects private/local destinations, rechecks DNS at connection time, limits redirects, and caps page size. Text retrieval is prepared; answer generation from those sources is the next feature.
+
+In terminal 1, start the API from the project root:
+
+```powershell
 uvicorn app.main:app --reload --app-dir apps/api
 ```
 
-Run the test suite and `ruff check .` when you are ready to verify a development change.
-
-The API uses deterministic mock generation by default. Dashboard development runs separately:
+In terminal 2, start the dashboard:
 
 ```powershell
-Set-Location apps/dashboard
-npm ci
+Set-Location C:\Users\HomePC\Desktop\eXpert\apps\dashboard
 npm run dev
 ```
 
-For a local database, use PostgreSQL with `vector` enabled and apply the migrations in `db/migrations` in order. The database role used by the API must not own the tables and must not have `BYPASSRLS`.
+Open `http://localhost:3000`, choose **Create an assistant**, enter the organization and assistant names, then save. The API writes the organization, owner membership, and private draft assistant in one database transaction. This local development identity is not real sign-in; Entra External ID sign-in is required before hosted use.
 
 ## Azure deployment preparation
 

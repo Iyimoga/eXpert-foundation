@@ -8,8 +8,11 @@ apps/api/expert_api.egg-info/top_level.txt
 apps/api/app/__init__.py
 apps/api/app/main.py
 apps/api/app/api/__init__.py
+apps/api/app/api/sources.py
+apps/api/app/api/workspaces.py
 apps/api/app/core/__init__.py
 apps/api/app/core/config.py
+apps/api/app/core/database.py
 apps/api/app/core/errors.py
 apps/api/app/core/identity.py
 apps/api/app/core/logging.py
@@ -24,6 +27,7 @@ apps/api/app/services/mock_provider.py
 apps/api/app/services/openai_provider.py
 apps/api/app/services/openrouter_provider.py
 apps/api/app/services/provider_factory.py
+apps/api/app/services/public_web_ingestion.py
 apps/api/expert_api.egg-info/PKG-INFO
 apps/api/expert_api.egg-info/SOURCES.txt
 apps/api/expert_api.egg-info/dependency_links.txt
