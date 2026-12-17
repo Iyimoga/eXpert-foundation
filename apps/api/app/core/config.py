@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     max_upload_mb: int = Field(default=10, ge=1, le=100)
     max_crawl_pages: int = Field(default=100, ge=1, le=1000)
     rate_limit_per_minute: int = Field(default=20, ge=1, le=10000)
+    widget_requests_per_minute: int = Field(default=60, ge=1, le=10000)
+    widget_requests_per_day: int = Field(default=1000, ge=1, le=1000000)
     support_email_provider: Literal["disabled", "resend"] = "disabled"
     support_email_api_key: str = ""
     support_email_from: str = ""

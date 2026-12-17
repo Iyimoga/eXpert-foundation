@@ -10,6 +10,7 @@ const steps = [
 
 type Source = { id: string; title: string; url: string; status: string };
 type AssistantAnswer = { answer: string; abstained: boolean; citations: { title: string; url: string | null }[] };
+type WidgetUsage = { requests_today: number; requests_per_day_limit: number; requests_last_minute: number; requests_per_minute_limit: number; messages_30d: number; input_tokens_30d: number; output_tokens_30d: number };
 
 function apiBaseUrl(): string {
   if (process.env.NEXT_PUBLIC_API_BASE_URL) return process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -23,6 +24,9 @@ export default function DashboardHome() {
   const [created, setCreated] = useState(false);
   const [organizationId, setOrganizationId] = useState("");
   const [assistantId, setAssistantId] = useState("");
+  const [publicAssistantId, setPublicAssistantId] = useState("");
+  const [assistantStatus, setAssistantStatus] = useState("draft");
+  const [allowedOrigins, setAllowedOrigins] = useState("");
   const [sources, setSources] = useState<Source[]>([]);
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceMessage, setSourceMessage] = useState("");
@@ -33,6 +37,8 @@ export default function DashboardHome() {
   const [assistantAnswer, setAssistantAnswer] = useState<AssistantAnswer | null>(null);
   const [answerError, setAnswerError] = useState("");
   const [asking, setAsking] = useState(false);
+  const [widgetMessage, setWidgetMessage] = useState("");
+  const [usage, setUsage] = useState<WidgetUsage | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
@@ -49,6 +55,9 @@ export default function DashboardHome() {
           setAssistantName(assistant.name);
           setOrganizationId(workspace.organization.id);
           setAssistantId(assistant.id);
+          setPublicAssistantId(assistant.public_id);
+          setAssistantStatus(assistant.status);
+          setAllowedOrigins((assistant.allowed_origins || []).join(", "));
           setCreated(true);
         }
       })
@@ -62,6 +71,19 @@ export default function DashboardHome() {
       .then(async (response) => response.ok ? response.json() : null)
       .then((data) => { if (data) setSources(data.sources); })
       .catch(() => undefined);
+  }, [organizationId, assistantId]);
+
+  useEffect(() => {
+    if (!organizationId || !assistantId) return;
+    const loadUsage = () => {
+      fetch(`${apiBaseUrl()}/api/v1/organizations/${organizationId}/assistants/${assistantId}/usage`)
+        .then(async (response) => response.ok ? response.json() : null)
+        .then((data) => { if (data) setUsage(data); })
+        .catch(() => undefined);
+    };
+    loadUsage();
+    const interval = window.setInterval(loadUsage, 30_000);
+    return () => window.clearInterval(interval);
   }, [organizationId, assistantId]);
 
   async function addWebsiteSource(event: FormEvent<HTMLFormElement>) {
@@ -140,6 +162,35 @@ export default function DashboardHome() {
     }
   }
 
+  async function updatePublishSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!organizationId || !assistantId) return;
+    setSaving(true);
+    setSaveError("");
+    setWidgetMessage("");
+    try {
+      const origins = allowedOrigins.split(",").map((origin) => origin.trim()).filter(Boolean);
+      const response = await fetch(
+        `${apiBaseUrl()}/api/v1/organizations/${organizationId}/assistants/${assistantId}/publish-settings`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ allowed_origins: origins, published: assistantStatus !== "active" }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not update website settings.");
+      setPublicAssistantId(result.public_id);
+      setAssistantStatus(result.status);
+      setAllowedOrigins((result.allowed_origins || []).join(", "));
+      setWidgetMessage(result.status === "active" ? "Assistant published for the allowed website origins." : "Assistant returned to draft.");
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Could not update website settings.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function saveWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
@@ -164,6 +215,8 @@ export default function DashboardHome() {
       setAssistantName(result.assistant.name);
       setOrganizationId(result.organization.id);
       setAssistantId(result.assistant.id);
+      setPublicAssistantId(result.assistant.public_id);
+      setAssistantStatus(result.assistant.status);
       setCreated(true);
       setShowSetup(false);
     } catch (error) {
@@ -180,6 +233,7 @@ export default function DashboardHome() {
         <nav aria-label="Workspace">
           <a className="nav-current" href="#assistants">Assistants</a>
           <a href="#sources">Sources</a>
+          <a href="#widget">Website chat</a>
           <a href="#usage">Usage</a>
           <a href="#evaluation">Evaluation</a>
         </nav>
@@ -199,7 +253,7 @@ export default function DashboardHome() {
           <h2 id="empty-heading">{created ? assistantName : "Start with your admissions assistant"}</h2>
           <p>Give prospective families a clear place to find answers about applying, requirements, and school life—without guessing on their behalf.</p>
           <button className="primary" type="button" onClick={() => setShowSetup(true)}>{created ? "Edit workspace details" : "Create an assistant"} <span>→</span></button>
-          <p className="hint">{created ? `Organization: ${organizationName}. Assistant is still a private draft.` : "Start with a private draft. It won’t be published."}</p>
+          <p className="hint">{created ? `Organization: ${organizationName}. ${assistantStatus === "active" ? "Assistant is published." : "Assistant is a private draft."}` : "Start with a private draft. It won’t be published."}</p>
         </section>
         <section className="getting-started" id="guide" aria-labelledby="getting-started-heading">
           <div className="section-heading"><div><p className="eyebrow">A SIMPLE START</p><h2 id="getting-started-heading">What happens next</h2></div><a href="#sources">Read the setup guide <span>→</span></a></div>
@@ -211,9 +265,15 @@ export default function DashboardHome() {
           {sourceError && <p className="form-error" role="alert">{sourceError}</p>}{sourceMessage && <p className="form-success" role="status">{sourceMessage}</p>}
           {sources.length > 0 && <ul className="source-list">{sources.map((source) => <li key={source.id}><span><strong>{source.title}</strong><a href={source.url} target="_blank" rel="noreferrer">{source.url}</a></span><div className="source-actions"><small className={`source-status source-${source.status}`}>{source.status}</small>{source.status === "failed" && <button className="source-remove" type="button" onClick={() => removeFailedSource(source)} disabled={removingSourceId === source.id}>{removingSourceId === source.id ? "Removing…" : "Remove"}</button>}</div></li>)}</ul>}
         </section>
-        <section className="prototype-panel" id="usage"><p className="eyebrow">NEXT STEP</p><h2>Usage</h2><p>Usage totals will appear when requests are connected to the backend.</p></section>
+        <section className="prototype-panel" id="widget"><p className="eyebrow">WEBSITE CHAT</p><h2>{assistantStatus === "active" ? "Widget is ready to install" : "Publish your assistant"}</h2><p>Allow the exact website origin where the widget will be embedded. Visitors can then chat with the assistant using approved sources.</p>
+          <form className="publish-form" onSubmit={updatePublishSettings}><label htmlFor="allowed-origins">Allowed website origins</label><input id="allowed-origins" value={allowedOrigins} onChange={(event) => setAllowedOrigins(event.target.value)} placeholder="https://example.com, https://www.example.com" disabled={!assistantId || saving || assistantStatus === "active"} /><p className="hint">Enter website origins only, separated by commas; don’t include page paths. For local testing, use http://localhost:3000.</p>
+            {saveError && <p className="form-error" role="alert">{saveError}</p>}{widgetMessage && <p className="form-success" role="status">{widgetMessage}</p>}<button className="primary" type="submit" disabled={!assistantId || saving || (assistantStatus !== "active" && (!allowedOrigins.trim() || !sources.some((source) => source.status === "ready")))}>{saving ? "Saving…" : assistantStatus === "active" ? "Unpublish assistant" : "Publish assistant"}</button>
+          </form>
+          {assistantStatus === "active" && <div className="embed-instructions"><p>Copy this into your website where you want the chat widget installed:</p><pre>{`<script async src="${apiBaseUrl()}/api/v1/widget.js" data-assistant-id="${publicAssistantId}"></script>`}</pre><a className="preview-link" href={`/widget-preview.html?assistant_id=${encodeURIComponent(publicAssistantId)}&api_base=${encodeURIComponent(apiBaseUrl())}`} target="_blank" rel="noreferrer">Preview the widget ↗</a><p className="hint">The widget opens with a greeting, answers from this assistant’s indexed sources, and includes source links.</p></div>}
+        </section>
+        <section className="prototype-panel" id="usage"><p className="eyebrow">WIDGET USAGE</p><h2>Usage</h2>{usage ? <div className="usage-stats"><p><strong>{usage.requests_today} / {usage.requests_per_day_limit}</strong><span>messages today</span></p><p><strong>{usage.requests_last_minute} / {usage.requests_per_minute_limit}</strong><span>messages in the last minute</span></p><p><strong>{usage.messages_30d}</strong><span>messages in the last 30 days · {usage.input_tokens_30d + usage.output_tokens_30d} provider tokens</span></p></div> : <p>Widget request totals will appear here after the database migration is applied.</p>}</section>
         <section className="prototype-panel" id="evaluation"><p className="eyebrow">TEST YOUR ASSISTANT</p><h2>Ask a question</h2><p>Answers use only indexed, approved pages. If the sources don’t support an answer, eXpert will say so.</p>
-          <form className="question-form" onSubmit={askQuestion}><label htmlFor="assistant-question">Your question</label><div className="question-entry"><input id="assistant-question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1000} minLength={3} placeholder="For example: What documents are needed to apply?" required disabled={!assistantId || asking} /><button className="primary" type="submit" disabled={!assistantId || asking || question.trim().length < 3}>{asking ? "Searching…" : "Ask"}</button></div></form>
+          <form className="question-form" onSubmit={askQuestion}><label htmlFor="assistant-question">Your message</label><div className="question-entry"><input id="assistant-question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1000} minLength={1} placeholder="Try “Hi” or ask a question about your sources" required disabled={!assistantId || asking} /><button className="primary" type="submit" disabled={!assistantId || asking || !question.trim()}>{asking ? "Thinking…" : "Send"}</button></div></form>
           {!assistantId && <p className="hint">Create your workspace first to test questions.</p>}
           {answerError && <p className="form-error" role="alert">{answerError}</p>}
           {assistantAnswer && <div className="answer-card" role="status"><p className="eyebrow">{assistantAnswer.abstained ? "NOT VERIFIED" : "ANSWER"}</p><p className="answer-copy">{assistantAnswer.answer}</p>{assistantAnswer.citations.length > 0 && <div className="answer-citations"><strong>Sources</strong><ul>{assistantAnswer.citations.map((citation, index) => <li key={`${citation.url}-${index}`}>{citation.url ? <a href={citation.url} target="_blank" rel="noreferrer">{citation.title} ↗</a> : citation.title}</li>)}</ul></div>}</div>}

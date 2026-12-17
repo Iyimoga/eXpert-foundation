@@ -32,6 +32,9 @@ package-dir = {"" = "apps/api"}
 [tool.setuptools.packages.find]
 where = ["apps/api"]
 
+[tool.setuptools.package-data]
+app = ["static/*.js"]
+
 [tool.pytest.ini_options]
 pythonpath = ["apps/api"]
 testpaths = ["apps/api/tests"]

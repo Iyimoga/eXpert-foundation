@@ -21,14 +21,14 @@ router = APIRouter(tags=["answers"])
 
 
 class AnswerQuestion(BaseModel):
-    question: str = Field(min_length=3, max_length=1000)
+    question: str = Field(min_length=1, max_length=1000)
 
     @field_validator("question")
     @classmethod
     def trim_question(cls, value: str) -> str:
         value = value.strip()
-        if len(value) < 3:
-            raise ValueError("Enter a question with at least 3 characters.")
+        if not value:
+            raise ValueError("Enter a message.")
         return value
 
 

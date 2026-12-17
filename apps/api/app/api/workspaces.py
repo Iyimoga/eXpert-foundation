@@ -1,8 +1,10 @@
 """Organization and first-assistant setup endpoints."""
 
+import ipaddress
 import logging
 import re
-from uuid import uuid4
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Error as PostgresError
@@ -29,6 +31,81 @@ class WorkspaceCreate(BaseModel):
         return value
 
 
+class AssistantPublishSettings(BaseModel):
+    allowed_origins: list[str] = Field(default_factory=list, max_length=10)
+    published: bool
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def validate_origins(cls, values: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for value in values:
+            parsed = urlsplit(value.strip())
+            if (
+                parsed.scheme not in {"https", "http"}
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("Enter website origins only, such as https://example.com")
+            allow_development_http = settings.app_env == "development" and _is_development_host(
+                parsed.hostname
+            )
+            if parsed.scheme == "http" and not allow_development_http:
+                raise ValueError("Use HTTPS for website origins; HTTP is allowed only for local testing")
+            try:
+                parsed.port
+            except ValueError as exc:
+                raise ValueError("Website origin has an invalid port") from exc
+            scheme = parsed.scheme.lower()
+            host = parsed.hostname.rstrip(".").lower()
+            if ":" in host:
+                host = f"[{host}]"
+            else:
+                host = host.encode("idna").decode("ascii")
+            port = parsed.port
+            if port == (443 if scheme == "https" else 80):
+                port = None
+            origin = f"{scheme}://{host}{f':{port}' if port else ''}"
+            if origin not in normalized:
+                normalized.append(origin)
+        if settings.app_env == "development":
+            for origin in tuple(normalized):
+                parsed = urlsplit(origin)
+                port = f":{parsed.port}" if parsed.port else ""
+                if parsed.hostname == "localhost":
+                    alias = f"{parsed.scheme}://127.0.0.1{port}"
+                elif parsed.hostname == "127.0.0.1":
+                    alias = f"{parsed.scheme}://localhost{port}"
+                else:
+                    continue
+                if alias not in normalized:
+                    normalized.append(alias)
+        return normalized
+
+    @field_validator("published")
+    @classmethod
+    def require_origin_when_published(cls, value: bool, info) -> bool:
+        if value and not info.data.get("allowed_origins"):
+            raise ValueError("Add at least one allowed website origin before publishing")
+        return value
+
+
+def _is_development_host(host: str) -> bool:
+    if host in {"localhost", "127.0.0.1"}:
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or (
+        address.version == 4 and address.is_private and not address.is_link_local
+    )
+
+
 def _slugify(name: str) -> str:
     ascii_name = name.encode("ascii", "ignore").decode("ascii").lower()
     stem = re.sub(r"[^a-z0-9]+", "-", ascii_name).strip("-") or "organization"
@@ -49,7 +126,7 @@ async def list_workspaces(
             )
             cursor = await connection.execute(
                 """
-                select o.id, o.name, c.id, c.public_id, c.name, c.status
+                select o.id, o.name, c.id, c.public_id, c.name, c.status, c.allowed_origins
                 from public.organizations o
                 join public.memberships m on m.organization_id = o.id
                 left join public.chatbots c on c.organization_id = o.id
@@ -63,7 +140,7 @@ async def list_workspaces(
         raise HTTPException(status_code=503, detail="Could not load workspaces") from exc
 
     workspaces: dict[str, dict[str, object]] = {}
-    for organization_id, organization_name, assistant_id, public_id, name, state in rows:
+    for organization_id, organization_name, assistant_id, public_id, name, state, allowed_origins in rows:
         key = str(organization_id)
         workspace = workspaces.setdefault(
             key,
@@ -76,6 +153,7 @@ async def list_workspaces(
                     "public_id": str(public_id),
                     "name": name,
                     "status": state,
+                    "allowed_origins": allowed_origins or [],
                 }
             )
     return {"workspaces": list(workspaces.values())}
@@ -133,4 +211,107 @@ async def create_workspace(
             "name": payload.assistant_name.strip(),
             "status": "draft",
         },
+    }
+
+
+@router.put("/organizations/{organization_id}/assistants/{assistant_id}/publish-settings")
+async def update_publish_settings(
+    organization_id: UUID,
+    assistant_id: UUID,
+    payload: AssistantPublishSettings,
+    principal: AuthenticatedPrincipal = Depends(require_authenticated_principal),  # noqa: B008
+) -> dict[str, object]:
+    """Set an assistant's allowed website origins and draft/active state."""
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        async with database_pool.connection() as connection, connection.transaction():
+            await connection.execute("select set_config('app.user_sub', %s, true)", (principal.subject,))
+            if payload.published:
+                cursor = await connection.execute(
+                    """
+                    select 1 from public.knowledge_sources
+                    where organization_id = %s and chatbot_id = %s and status = 'ready'
+                    limit 1
+                    """,
+                    (organization_id, assistant_id),
+                )
+                if await cursor.fetchone() is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Index at least one approved website source before publishing.",
+                    )
+            cursor = await connection.execute(
+                """
+                update public.chatbots
+                set allowed_origins = %s,
+                    status = case when %s then 'active'::public.chatbot_status
+                                  else 'draft'::public.chatbot_status end,
+                    updated_at = now()
+                where organization_id = %s and id = %s
+                  and public.can_manage_organization(organization_id)
+                returning public_id, status, allowed_origins
+                """,
+                (payload.allowed_origins, payload.published, organization_id, assistant_id),
+            )
+            updated = await cursor.fetchone()
+    except PostgresError as exc:
+        raise HTTPException(status_code=503, detail="Could not update publish settings") from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Assistant not found")
+    return {
+        "public_id": str(updated[0]),
+        "status": updated[1],
+        "allowed_origins": updated[2] or [],
+    }
+
+
+@router.get("/organizations/{organization_id}/assistants/{assistant_id}/usage")
+async def get_assistant_usage(
+    organization_id: UUID,
+    assistant_id: UUID,
+    principal: AuthenticatedPrincipal = Depends(require_authenticated_principal),  # noqa: B008
+) -> dict[str, int]:
+    """Return public widget request and token totals for an organization member."""
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        async with database_pool.connection() as connection, connection.transaction():
+            await connection.execute("select set_config('app.user_sub', %s, true)", (principal.subject,))
+            cursor = await connection.execute(
+                """
+                select 1 from public.chatbots
+                where organization_id = %s and id = %s
+                  and public.is_organization_member(organization_id)
+                """,
+                (organization_id, assistant_id),
+            )
+            if await cursor.fetchone() is None:
+                raise HTTPException(status_code=404, detail="Assistant not found")
+            cursor = await connection.execute(
+                """
+                select
+                  count(*) filter (where occurred_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'),
+                  count(*) filter (where occurred_at >= now() - interval '1 minute'),
+                  count(*) filter (where occurred_at >= now() - interval '30 days'),
+                  coalesce(sum(input_tokens) filter (where occurred_at >= now() - interval '30 days'), 0),
+                  coalesce(sum(output_tokens) filter (where occurred_at >= now() - interval '30 days'), 0)
+                from public.usage_events
+                where organization_id = %s and chatbot_id = %s and event_type = 'widget_message'
+                """,
+                (organization_id, assistant_id),
+            )
+            row = await cursor.fetchone()
+    except HTTPException:
+        raise
+    except PostgresError as exc:
+        raise HTTPException(status_code=503, detail="Could not load assistant usage") from exc
+    return {
+        "requests_today": row[0],
+        "requests_per_day_limit": settings.widget_requests_per_day,
+        "requests_last_minute": row[1],
+        "requests_per_minute_limit": settings.widget_requests_per_minute,
+        "messages_30d": row[2],
+        "input_tokens_30d": row[3],
+        "output_tokens_30d": row[4],
     }

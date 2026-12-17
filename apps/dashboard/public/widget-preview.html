@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>eXpert website widget preview</title>
+    <style>
+      body{margin:0;min-height:100vh;background:#f6f7f3;color:#24352c;font-family:Arial,Helvetica,sans-serif}
+      main{max-width:760px;margin:10vh auto;padding:32px}
+      h1{font-family:Georgia,serif;font-size:38px;font-weight:500}
+      p{color:#59685f;line-height:1.6}
+      .note{margin-top:28px;padding:16px;border-radius:10px;background:#fff;border:1px solid #dce5d8}
+    </style>
+  </head>
+  <body>
+    <main>
+      <p>WEBSITE PREVIEW</p>
+      <h1>Your website with eXpert</h1>
+      <p>This sample page shows how the chat widget appears to visitors. Open the chat bubble in the bottom corner and try a greeting or a question about the approved website content.</p>
+      <div class="note">This is a local preview page. The widget only answers when its assistant is published for this page’s website origin.</div>
+    </main>
+    <script>
+      const query = new URLSearchParams(window.location.search);
+      const assistantId = query.get("assistant_id");
+      const apiBase = query.get("api_base");
+      if (assistantId && apiBase) {
+        const widget = document.createElement("script");
+        widget.src = `${apiBase.replace(/\/$/, "")}/api/v1/widget.js`;
+        widget.dataset.assistantId = assistantId;
+        widget.dataset.apiBase = apiBase;
+        document.body.appendChild(widget);
+      } else {
+        document.querySelector(".note").textContent = "No assistant was selected. Open this preview from the eXpert dashboard.";
+      }
+    </script>
+  </body>
+</html>

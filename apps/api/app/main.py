@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from app.api.sources import router as sources_router
 from app.api.workspaces import router as workspaces_router
 from app.api.answers import router as answers_router
+from app.api.public_widget import router as public_widget_router
 from app.core.config import settings
 from app.core.database import database_pool
 from app.core.errors import unhandled_exception_handler
@@ -47,7 +48,7 @@ app.add_middleware(
         else None
     ),
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
 )
 app.add_exception_handler(Exception, unhandled_exception_handler)
@@ -55,6 +56,7 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 app.include_router(workspaces_router, prefix=settings.api_v1_prefix)
 app.include_router(sources_router, prefix=settings.api_v1_prefix)
 app.include_router(answers_router, prefix=settings.api_v1_prefix)
+app.include_router(public_widget_router, prefix=settings.api_v1_prefix)
 
 
 @app.middleware("http")
@@ -67,6 +69,11 @@ async def add_request_context(request: Request, call_next):
     request.state.request_id = request_id
     started_at = perf_counter()
     response = await call_next(request)
+    if request.url.path.startswith(f"{settings.api_v1_prefix}/public/"):
+        origin = request.headers.get("origin")
+        if origin:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
     response.headers["X-Request-ID"] = str(request_id)
     logger.info(
         "request_completed",

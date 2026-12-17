@@ -33,6 +33,16 @@ param openAiApiKey string = ''
 @description('OpenAI model identifier. Verify current availability and pricing before enabling live use.')
 param openAiModel string = 'gpt-4o-mini'
 
+@description('Maximum public widget messages per assistant in any rolling minute.')
+@minValue(1)
+@maxValue(10000)
+param widgetRequestsPerMinute int = 60
+
+@description('Maximum public widget messages per assistant per UTC day.')
+@minValue(1)
+@maxValue(1000000)
+param widgetRequestsPerDay int = 1000
+
 @description('Exact dashboard origins permitted by the API CORS policy.')
 param allowedDashboardOrigins string = 'http://localhost:3000'
 
@@ -137,6 +147,8 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'LLM_PROVIDER', value: empty(openAiApiKey) ? 'mock' : 'openai' }
             { name: 'LLM_MODEL', value: openAiModel }
             { name: 'LLM_MAX_OUTPUT_TOKENS', value: '300' }
+            { name: 'WIDGET_REQUESTS_PER_MINUTE', value: string(widgetRequestsPerMinute) }
+            { name: 'WIDGET_REQUESTS_PER_DAY', value: string(widgetRequestsPerDay) }
             { name: 'ALLOWED_DASHBOARD_ORIGINS', value: allowedDashboardOrigins }
             { name: 'OIDC_ISSUER', value: oidcIssuer }
             { name: 'OIDC_AUDIENCE', value: oidcAudience }

@@ -14,6 +14,16 @@ QUESTION_FILLER = {
 }
 PRICE_QUESTION = re.compile(r"\b(?:price|prices|cost|costs|fee|fees|charge|charges|tuition)\b|how\s+much", re.I)
 PRICE_VALUE = re.compile(r"(?P<currency>₦|NGN|N)\s*(?P<amount>\d[\d,]*(?:\.\d{1,2})?)", re.I)
+COURSE_LIST_QUESTION = re.compile(
+    r"\b(?:courses?\s+offered|what\s+courses?|which\s+courses?|list\s+(?:of\s+)?courses?|"
+    r"available\s+courses?|course\s+offerings?)\b",
+    re.I,
+)
+COURSE_HEADER = re.compile(
+    r"\b(?:\d+\s+(?i:weeks?|months?|years?)|"
+    r"(?i:one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(?i:weeks?|months?|years?))"
+    r"\s+(?P<name>[A-Z][A-Za-z0-9&+/#-]*(?:\s+[A-Z][A-Za-z0-9&+/#-]*)?)"
+)
 
 
 def _question_terms(question: str) -> list[str]:
@@ -68,6 +78,26 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
     return best_sentence[:600], source_id
 
 
+def _course_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
+    courses: dict[str, str] = {}
+    source_ids: list[str] = []
+    for evidence in request.evidence:
+        found_course = False
+        for match in COURSE_HEADER.finditer(evidence.content):
+            name = " ".join(match.group("name").split())
+            normalized = name.casefold()
+            if normalized not in courses:
+                courses[normalized] = name
+            found_course = True
+        if found_course:
+            source_ids.append(evidence.source_id)
+    if not courses:
+        return None
+    names = list(courses.values())
+    answer = "The courses offered are:\n" + "\n".join(f"• {name}" for name in names)
+    return answer, tuple(dict.fromkeys(source_ids))
+
+
 class MockLLMProvider:
     provider_name = "mock"
     model_name = "deterministic-evidence-v1"
@@ -83,6 +113,17 @@ class MockLLMProvider:
                 provider=self.provider_name,
                 model=self.model_name,
             )
+
+        if COURSE_LIST_QUESTION.search(request.question):
+            catalog = _course_list(request)
+            if catalog is not None:
+                answer, source_ids = catalog
+                return GenerationResult(
+                    answer=answer,
+                    cited_source_ids=source_ids,
+                    provider=self.provider_name,
+                    model=self.model_name,
+                )
 
         terms = _question_terms(request.question)
         if PRICE_QUESTION.search(request.question):
