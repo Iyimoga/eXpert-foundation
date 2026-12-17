@@ -94,6 +94,20 @@ class AssistantPublishSettings(BaseModel):
         return value
 
 
+class SupportEmailSettings(BaseModel):
+    support_email: str | None = Field(default=None, max_length=320)
+
+    @field_validator("support_email")
+    @classmethod
+    def validate_support_email(cls, value: str | None) -> str | None:
+        value = value.strip() if value else None
+        if not value:
+            return None
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Enter a valid support email address")
+        return value
+
+
 def _is_development_host(host: str) -> bool:
     if host in {"localhost", "127.0.0.1"}:
         return True
@@ -126,7 +140,8 @@ async def list_workspaces(
             )
             cursor = await connection.execute(
                 """
-                select o.id, o.name, c.id, c.public_id, c.name, c.status, c.allowed_origins
+                select o.id, o.name, o.support_email,
+                       c.id, c.public_id, c.name, c.status, c.allowed_origins
                 from public.organizations o
                 join public.memberships m on m.organization_id = o.id
                 left join public.chatbots c on c.organization_id = o.id
@@ -140,11 +155,18 @@ async def list_workspaces(
         raise HTTPException(status_code=503, detail="Could not load workspaces") from exc
 
     workspaces: dict[str, dict[str, object]] = {}
-    for organization_id, organization_name, assistant_id, public_id, name, state, allowed_origins in rows:
+    for organization_id, organization_name, support_email, assistant_id, public_id, name, state, allowed_origins in rows:
         key = str(organization_id)
         workspace = workspaces.setdefault(
             key,
-            {"organization": {"id": key, "name": organization_name}, "assistants": []},
+            {
+                "organization": {
+                    "id": key,
+                    "name": organization_name,
+                    "support_email": support_email,
+                },
+                "assistants": [],
+            },
         )
         if assistant_id is not None:
             workspace["assistants"].append(
@@ -157,6 +179,68 @@ async def list_workspaces(
                 }
             )
     return {"workspaces": list(workspaces.values())}
+
+
+@router.put("/organizations/{organization_id}/support-contact")
+async def update_support_contact(
+    organization_id: UUID,
+    payload: SupportEmailSettings,
+    principal: AuthenticatedPrincipal = Depends(require_authenticated_principal),  # noqa: B008
+) -> dict[str, str | None]:
+    """Set the address that receives visitor requests for a human follow-up."""
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        async with database_pool.connection() as connection, connection.transaction():
+            await connection.execute("select set_config('app.user_sub', %s, true)", (principal.subject,))
+            cursor = await connection.execute(
+                "select * from public.update_organization_support_email(%s, %s)",
+                (organization_id, payload.support_email),
+            )
+            updated = await cursor.fetchone()
+    except PostgresError as exc:
+        raise HTTPException(status_code=503, detail="Could not save the support contact") from exc
+    if updated is None or not updated[1]:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    return {"support_email": updated[0]}
+
+
+@router.get("/organizations/{organization_id}/assistants/{assistant_id}/handoffs")
+async def list_handoffs(
+    organization_id: UUID,
+    assistant_id: UUID,
+    principal: AuthenticatedPrincipal = Depends(require_authenticated_principal),  # noqa: B008
+) -> dict[str, list[dict[str, object]]]:
+    """List recent visitor requests for a workspace manager."""
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        async with database_pool.connection() as connection, connection.transaction():
+            await connection.execute("select set_config('app.user_sub', %s, true)", (principal.subject,))
+            cursor = await connection.execute(
+                """
+                select id, question, delivery_status, created_at
+                from public.widget_handoffs
+                where organization_id = %s and chatbot_id = %s
+                  and public.can_manage_organization(organization_id)
+                order by created_at desc limit 50
+                """,
+                (organization_id, assistant_id),
+            )
+            rows = await cursor.fetchall()
+    except PostgresError as exc:
+        raise HTTPException(status_code=503, detail="Could not load follow-up requests") from exc
+    return {
+        "handoffs": [
+            {
+                "id": str(row[0]),
+                "question": row[1],
+                "delivery_status": row[2],
+                "created_at": row[3].isoformat(),
+            }
+            for row in rows
+        ]
+    }
 
 
 @router.post("/workspaces", status_code=status.HTTP_201_CREATED)

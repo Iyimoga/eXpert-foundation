@@ -271,6 +271,173 @@ async def remove_failed_source(
         raise HTTPException(status_code=503, detail="Could not remove the failed source") from exc
 
 
+@router.post(
+    "/organizations/{organization_id}/assistants/{assistant_id}/sources/{source_id}/refresh"
+)
+async def refresh_website_source(
+    organization_id: UUID,
+    assistant_id: UUID,
+    source_id: UUID,
+    principal: AuthenticatedPrincipal = Depends(require_authenticated_principal),  # noqa: B008
+) -> dict[str, object]:
+    """Re-fetch one previously approved URL and atomically replace its indexed chunks."""
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+
+    try:
+        async with database_pool.connection() as connection, connection.transaction():
+            await _set_user(connection, principal.subject)
+            cursor = await connection.execute(
+                """
+                select source.canonical_url, source.status
+                from public.knowledge_sources source
+                where source.id = %s and source.organization_id = %s
+                  and source.chatbot_id = %s
+                  and public.can_manage_organization(source.organization_id)
+                """,
+                (source_id, organization_id, assistant_id),
+            )
+            source = await cursor.fetchone()
+            if source is None:
+                raise HTTPException(status_code=404, detail="Website source not found")
+            source_url, source_status = source
+            if not source_url:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This source has no website address to refresh",
+                )
+            if source_status == "processing":
+                raise HTTPException(status_code=409, detail="This source is already being updated")
+    except HTTPException:
+        raise
+    except PostgresError as exc:
+        raise HTTPException(status_code=503, detail="Could not load the website source") from exc
+
+    try:
+        page = await fetch_public_page(source_url)
+        chunks = chunk_text(page.text)
+        if not chunks:
+            raise ValueError("The page did not contain readable content.")
+    except (UnsafeSourceURL, ValueError) as exc:
+        reason = (
+            "The saved website address is no longer safe to fetch."
+            if isinstance(exc, UnsafeSourceURL)
+            else "The page did not contain readable content. The previous indexed version is still available."
+        )
+        await _record_refresh_error(
+            source_id, organization_id, assistant_id, principal.subject, reason
+        )
+        raise HTTPException(status_code=422, detail=reason) from exc
+    except (aiohttp.ClientError, TimeoutError, OSError) as exc:
+        await _record_refresh_error(
+            source_id,
+            organization_id,
+            assistant_id,
+            principal.subject,
+            "The website could not be reached. The previous indexed version is still available.",
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="The website could not be reached. The previous indexed version is still available.",
+        ) from exc
+
+    try:
+        async with database_pool.connection() as connection, connection.transaction():
+            await _set_user(connection, principal.subject)
+            cursor = await connection.execute(
+                """
+                insert into public.embedding_indexes
+                    (organization_id, chatbot_id, provider, model, dimensions, active)
+                values (%s, %s, 'postgres', 'fulltext-simple-v1', 1, true)
+                on conflict (organization_id, chatbot_id, provider, model)
+                do update set active = true
+                returning id
+                """,
+                (organization_id, assistant_id),
+            )
+            index_id = (await cursor.fetchone())[0]
+            cursor = await connection.execute(
+                """
+                update public.knowledge_sources
+                set title = %s, canonical_url = %s, content_hash = %s,
+                    status = 'ready', last_checked_at = now(),
+                    last_successful_ingestion_at = now(), last_error = null,
+                    updated_at = now()
+                where id = %s and organization_id = %s and chatbot_id = %s
+                returning id
+                """,
+                (page.title, page.url, page.content_hash, source_id, organization_id, assistant_id),
+            )
+            if await cursor.fetchone() is None:
+                raise HTTPException(status_code=404, detail="Website source not found")
+            await connection.execute(
+                "delete from public.document_chunks where organization_id = %s and source_id = %s",
+                (organization_id, source_id),
+            )
+            chunk_rows = [
+                (
+                    organization_id,
+                    assistant_id,
+                    source_id,
+                    index_id,
+                    ordinal,
+                    text,
+                    hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                    json.dumps({"canonical_url": page.url, "title": page.title}),
+                )
+                for ordinal, text in enumerate(chunks)
+            ]
+            if chunk_rows:
+                async with connection.cursor() as cursor:
+                    await cursor.executemany(
+                        """
+                        insert into public.document_chunks
+                            (organization_id, chatbot_id, source_id, embedding_index_id,
+                             ordinal, content, content_hash, metadata)
+                        values (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                        """,
+                        chunk_rows,
+                    )
+    except HTTPException:
+        raise
+    except PostgresError as exc:
+        await _record_refresh_error(
+            source_id,
+            organization_id,
+            assistant_id,
+            principal.subject,
+            "The refreshed page could not be stored. The previous indexed version is still available.",
+        )
+        raise HTTPException(status_code=503, detail="Could not store the refreshed page") from exc
+
+    return {
+        "id": str(source_id),
+        "title": page.title,
+        "url": page.url,
+        "status": "ready",
+        "chunks_created": len(chunks),
+    }
+
+
+async def _record_refresh_error(
+    source_id: UUID,
+    organization_id: UUID,
+    assistant_id: UUID,
+    subject: str,
+    reason: str,
+) -> None:
+    async with database_pool.connection() as connection, connection.transaction():
+        await _set_user(connection, subject)
+        await connection.execute(
+            """
+            update public.knowledge_sources
+            set last_checked_at = now(), last_error = %s, updated_at = now()
+            where id = %s and organization_id = %s and chatbot_id = %s
+            """,
+            (reason[:500], source_id, organization_id, assistant_id),
+        )
+
+
 async def _mark_source_failed(
     source_id: UUID,
     organization_id: UUID,

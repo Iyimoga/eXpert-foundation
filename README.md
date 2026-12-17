@@ -41,6 +41,25 @@ python scripts/setup_local_database.py
 
 The local database uses pgvector and a restricted `expert_app` role. `.env.example` includes local-only database credentials and a development identity for trying workspace creation. `DEV_AUTH_SUBJECT` is rejected unless `APP_ENV=development`; never set it in Azure or production.
 
+### Dashboard sign-in
+
+The dashboard uses Microsoft Authentication Library (MSAL) with the authorization code flow and PKCE. Leave the frontend Entra values blank for local development; the API then uses `DEV_AUTH_SUBJECT`. To use real sign-in, register the dashboard as a **single-page application**, configure its exact redirect URL, expose an API access scope, and grant the dashboard permission to request that scope. Microsoft documents this SPA flow through MSAL and PKCE. ([Microsoft Entra SPA sign-in](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-spa-sign-in), [MSAL Browser initialization](https://learn.microsoft.com/en-us/entra/msal/javascript/browser/initialization))
+
+Copy `apps/dashboard/.env.example` to `apps/dashboard/.env.local` and set:
+
+- `NEXT_PUBLIC_ENTRA_CLIENT_ID`: the dashboard SPA application's client ID.
+- `NEXT_PUBLIC_ENTRA_AUTHORITY`: the authority URL for the External ID tenant.
+- `NEXT_PUBLIC_ENTRA_API_SCOPE`: the API scope, such as `api://<api-app-client-id>/access_as_user`.
+- `NEXT_PUBLIC_API_BASE_URL`: the API's reachable base URL.
+
+In the root `.env`, set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `OIDC_JWKS_URL` to the matching API access-token values from the tenant's OpenID configuration. Keep `DEV_AUTH_SUBJECT` limited to local development. Frontend values are public identifiers; do not put client secrets in the dashboard. For an existing workspace created with `DEV_AUTH_SUBJECT`, the signed-in Entra user's `sub` must be linked to its membership before that user can see it.
+
+The dashboard validates configuration and requires sign-in outside development. Protected dashboard requests acquire an API access token silently and send it as a bearer token. Local development continues to work without an Entra tenant.
+
+### Human follow-up
+
+The dashboard can store an organization's support email. When the assistant abstains, a visitor may explicitly choose to send that question to the team; the widget tells them what will be shared and asks them not to include sensitive or personal records. Requests are saved with delivery status for managers. The widget only offers this when a support email is saved and the API is configured with `SUPPORT_EMAIL_PROVIDER=resend`, `SUPPORT_EMAIL_API_KEY`, and `SUPPORT_EMAIL_FROM`. Apply the migrations with `python scripts/setup_local_database.py` after updating the API package.
+
 After pulling a new application change, update the local Python package and apply any new migrations with:
 
 ```powershell
@@ -109,11 +128,10 @@ After provisioning, deploy the dashboard's static export (`apps/dashboard/out`) 
 
 ## Current implementation state
 
-- FastAPI modular-monolith foundation and provider contracts
-- Deterministic mock plus OpenAI and optional OpenRouter generation adapters
-- Entra OIDC JWT validation helper
-- PostgreSQL schema adapted for validated Entra `sub` identity context and RLS
-- Azure API/Dashboard infrastructure scaffold and API Dockerfile
-- Reusable integration contracts and optional email notifier
+- Protected FastAPI tenant routes validate Entra access tokens and check organization membership; the dashboard now uses MSAL to sign in and attach API access tokens when configured.
+- Local development still uses the development identity shortcut. Entra app registration, environment values, and linking any existing development workspace membership remain setup tasks.
+- PostgreSQL tenant tables, RLS, safe website ingestion, full-text retrieval, assistant citations, abstention, usage limits, source refresh, the origin-scoped public widget, and opt-in human follow-up are implemented for the local prototype.
+- Mock, OpenAI, and optional OpenRouter generation adapters are available; mock remains the default.
+- Azure API/dashboard infrastructure and an optional email notifier are scaffolds, not a deployed or production-ready service.
 
-Authentication is not yet attached to tenant routes, the database repository/runtime is not implemented, and the dashboard does not yet perform sign-in. Do not expose tenant data endpoints or connect a public pilot until those pieces and the tests above are complete.
+Do not connect a public pilot until the Entra tenant is configured, Azure PostgreSQL and hosted RLS are verified, and the remaining isolation, OIDC, evaluation, reliability, and cost reviews are complete.

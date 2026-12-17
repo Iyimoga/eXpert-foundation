@@ -49,3 +49,20 @@ It excludes private student data, student-specific inquiries, medical advice, ad
 - Nestuge access is read-only and limited to approved products and public hub content.
 - Never ingest members-only content, customer/member records, or transaction data in the first connector.
 - Handoff email must not include unnecessary conversation content or sensitive information.
+
+## Current progress
+
+Status for the local prototype as of 2026-12-17:
+
+| Roadmap item | Status |
+|---|---|
+| Local contracts, mock AI, and configuration defaults | Complete for the local prototype. |
+| Azure PostgreSQL development server and RLS verification | Local PostgreSQL is in use; Azure provisioning and hosted RLS verification remain pending. |
+| Entra sign-in and organization membership | API token validation and route guards exist. Dashboard MSAL sign-in is implemented; tenant app registration, configuration values, and linking existing development membership remain pending. |
+| Safe source ingestion and tenant-scoped retrieval | Public website ingestion, full-text retrieval, and manual source refresh are implemented locally. Embedding-based retrieval and scheduled freshness checks remain future work. |
+| Dashboard and public widget | Local dashboard and origin-scoped widget are implemented. Production identity configuration is still required before hosted use. |
+| Human handoff | Opt-in widget request, manager view, and delivery records are implemented locally. Apply the handoff migration and configure Resend plus an organization support email to enable delivery. |
+| Connector framework and Nestuge read-only sync | Not started. |
+| Evaluation and hosted pilot readiness | Not complete; the evaluation set, Azure setup, and security review remain pending. |
+
+The next setup work is to register the Entra SPA and API, add their values to the local environment files, and link the existing workspace membership to the signed-in user's validated `sub`. Do not move to Azure hosting until those steps and the remaining security review are complete.

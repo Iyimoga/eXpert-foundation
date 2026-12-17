@@ -14,7 +14,8 @@ from psycopg import Error as PostgresError
 from app.core.config import settings
 from app.core.database import database_pool
 from app.services.answer_generation import EvidenceBackedAnswerGenerator, conversation_response
-from app.services.contracts import RetrievalRequest
+from app.services.contracts import HandoffNotification, RetrievalRequest
+from app.services.handoff_notifications import create_handoff_notifier
 from app.services.openrouter_provider import ProviderResponseError
 from app.services.postgres_retriever import PostgresFullTextRetriever
 from app.services.provider_factory import create_llm_provider
@@ -97,6 +98,7 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
     evidence = []
     conversation = None
     reservation_id = None
+    handoff_contact = None
     try:
         async with database_pool.connection() as connection, connection.transaction():
             await connection.execute("select set_config('app.request_origin', %s, true)", (origin,))
@@ -117,6 +119,11 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
                 raise HTTPException(status_code=403, detail="This assistant is not available on this website")
 
             organization_id, assistant_id, assistant_name = assistant
+            cursor = await connection.execute(
+                "select * from public.get_public_widget_handoff_contact(%s, %s, %s)",
+                (organization_id, assistant_id, origin),
+            )
+            handoff_contact = await cursor.fetchone()
             cursor = await connection.execute(
                 """
                 select reservation_id, permitted, reason
@@ -215,6 +222,94 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
             "answer": result.answer,
             "abstained": result.abstained,
             "citations": list(citations_by_id.values()),
+            "handoff_available": bool(
+                result.abstained
+                and handoff_contact
+                and handoff_contact[1]
+                and settings.support_email_provider != "disabled"
+            ),
         },
         origin,
     )
+
+
+@router.post("/public/assistants/{public_id}/handoffs")
+async def request_human_handoff(public_id: UUID, request: Request) -> JSONResponse:
+    """Send a visitor's explicitly submitted question to the configured support contact."""
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    if settings.support_email_provider == "disabled":
+        raise HTTPException(status_code=503, detail="Human follow-up is not configured")
+    origin = _normalize_origin(request.headers.get("origin"))
+    try:
+        payload = WidgetMessage.model_validate_json(await request.body())
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Enter a valid question for follow-up.") from exc
+
+    try:
+        async with database_pool.connection() as connection, connection.transaction():
+            await connection.execute("select set_config('app.request_origin', %s, true)", (origin,))
+            cursor = await connection.execute(
+                "select * from public.create_public_widget_handoff(%s, %s, %s)",
+                (public_id, origin, payload.message),
+            )
+            handoff = await cursor.fetchone()
+    except PostgresError as exc:
+        raise HTTPException(status_code=503, detail="Could not save the follow-up request") from exc
+
+    if handoff is None:
+        raise HTTPException(status_code=403, detail="This assistant is not available on this website")
+    handoff_id, organization_id, assistant_id, organization_name, recipient_email, reason = handoff
+    if reason == "assistant_unavailable":
+        raise HTTPException(status_code=403, detail="This assistant is not available on this website")
+    if reason == "handoff_unavailable":
+        raise HTTPException(status_code=409, detail="Human follow-up is not configured for this organization")
+    if reason == "rate_limit":
+        raise HTTPException(status_code=429, detail="The team has received several follow-up requests. Please try again later.")
+
+    notifier = create_handoff_notifier(settings)
+    try:
+        await notifier.notify(
+            HandoffNotification(
+                organization_id=str(organization_id),
+                recipient_email=recipient_email,
+                organization_name=organization_name,
+                question=payload.message,
+                reason="The assistant could not verify an answer from approved website information.",
+            )
+        )
+    except (httpx.HTTPError, ValueError):
+        await _complete_handoff_delivery(
+            handoff_id, organization_id, assistant_id, origin, succeeded=False
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="The request was saved, but the email could not be delivered. Please try again later.",
+        )
+
+    await _complete_handoff_delivery(
+        handoff_id, organization_id, assistant_id, origin, succeeded=True
+    )
+    return _json_response(
+        {"status": "sent", "message": "Your question has been sent to the team."},
+        origin,
+    )
+
+
+async def _complete_handoff_delivery(
+    handoff_id: UUID,
+    organization_id: UUID,
+    assistant_id: UUID,
+    origin: str,
+    *,
+    succeeded: bool,
+) -> None:
+    try:
+        async with database_pool.connection() as connection, connection.transaction():
+            await connection.execute("select set_config('app.request_origin', %s, true)", (origin,))
+            await connection.execute(
+                "select public.complete_public_widget_handoff(%s, %s, %s, %s, %s)",
+                (handoff_id, organization_id, assistant_id, origin, succeeded),
+            )
+    except PostgresError:
+        logger.exception("widget_handoff_status_update_failed", extra={"assistant_id": str(assistant_id)})

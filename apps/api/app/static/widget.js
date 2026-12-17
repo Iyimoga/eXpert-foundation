@@ -17,6 +17,7 @@
       .panel{position:absolute;right:0;bottom:64px;width:min(360px,calc(100vw - 32px));height:min(520px,calc(100vh - 120px));display:none;flex-direction:column;overflow:hidden;border:1px solid #d8e2da;border-radius:16px;background:#fff;box-shadow:0 12px 42px #0003}
       .panel.open{display:flex}.head{display:flex;align-items:center;justify-content:space-between;padding:16px;background:#143c31;color:#fff}.head strong{font-size:15px}.close{border:0;background:transparent;color:#fff;font-size:23px;cursor:pointer}
       .messages{display:flex;flex:1;flex-direction:column;gap:10px;overflow:auto;padding:14px;background:#f7f8f5}.bubble{max-width:90%;padding:10px 12px;border-radius:12px;background:#fff;color:#25352c;font-size:14px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.bubble.visitor{align-self:flex-end;background:#dceee4}.bubble a{display:block;margin-top:7px;color:#155b43;font-size:12px}
+      .handoff{max-width:95%;padding:11px 12px;border:1px solid #d8e2da;border-radius:12px;background:#fff;color:#536258;font-size:12px;line-height:1.45}.handoff button{margin-top:8px;border:0;border-radius:7px;background:#155b43;color:#fff;padding:8px 10px;font-weight:700;cursor:pointer}.handoff button:disabled{opacity:.55;cursor:wait}.handoff-status{margin-top:8px;color:#28613f}
       .form{display:flex;gap:8px;padding:12px;border-top:1px solid #e1e5dc}.input{min-width:0;flex:1;padding:11px;border:1px solid #bdc9bf;border-radius:8px;font-size:14px}.send{border:0;border-radius:8px;background:#155b43;color:#fff;padding:0 14px;font-weight:700;cursor:pointer}.send:disabled{opacity:.55;cursor:wait}
     </style>
     <section class="panel" aria-label="Chat with our assistant" aria-live="polite">
@@ -54,6 +55,40 @@
     messages.scrollTop = messages.scrollHeight;
   }
 
+  function appendHandoffPrompt(question) {
+    const card = document.createElement("div");
+    card.className = "handoff";
+    const note = document.createElement("div");
+    note.textContent = "Would you like the team to follow up? Selecting this sends your question to the organization. Please don’t include personal or sensitive records.";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Request a human follow-up";
+    const status = document.createElement("div");
+    status.className = "handoff-status";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      button.textContent = "Sending…";
+      try {
+        const response = await fetch(`${apiBase}/api/v1/public/assistants/${assistantId}/handoffs`, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
+          body: JSON.stringify({ message: question }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || "Could not send your request. Please contact the organization directly.");
+        status.textContent = result.message || "Your question has been sent to the team.";
+        button.textContent = "Request sent";
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : "Could not send your request. Please try again later.";
+        button.disabled = false;
+        button.textContent = "Try again";
+      }
+    });
+    card.append(note, button, status);
+    messages.appendChild(card);
+    messages.scrollTop = messages.scrollHeight;
+  }
+
   function setOpen(open) {
     panel.classList.toggle("open", open);
     launcher.setAttribute("aria-expanded", String(open));
@@ -85,6 +120,7 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "The assistant could not reply. Please try again later.");
       appendMessage(result.answer, "assistant", result.citations || []);
+      if (result.abstained && result.handoff_available) appendHandoffPrompt(message);
     } catch (error) {
       appendMessage(error instanceof Error ? error.message : "The assistant could not reply. Please try again later.", "assistant");
     } finally {

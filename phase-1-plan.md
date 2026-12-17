@@ -1,0 +1,68 @@
+# eXpert Phase 1 implementation plan
+
+## Purpose
+
+Phase 1 creates a trustworthy customer support assistant for a school or training centre, answering general enquiries from approved public information. Small businesses are a later supported segment. The platform is designed for other organizations and integrations through reusable tenant-scoped connectors.
+
+The assistant retrieves approved evidence before answering, shows citations, and abstains when evidence is insufficient. It does not make decisions for an organization or process sensitive records.
+
+## Phase 1 deployment arrangement
+
+| Component | Platform | Responsibility |
+|---|---|---|
+| Dashboard | Azure Static Web Apps Free | Host the current static Next.js export; move to a container host if server rendering is introduced. |
+| API | Azure Container Apps Consumption | Run FastAPI with mock AI by default and scale to zero; cold starts are expected. |
+| Database | Azure Database for PostgreSQL Flexible Server Free tier, when eligible | Managed PostgreSQL with pgvector and RLS; explicitly select the offer in the portal and verify account/region eligibility. |
+| Identity | Microsoft Entra External ID | OAuth 2.0 / OIDC access tokens; API validates tokens and separately resolves organization membership. |
+| Development AI | Deterministic mock | Keeps routine development and evaluation free; use a live provider only for intentional quality checks. |
+| Live AI | Direct OpenAI API through provider adapter | Optional and disabled by default; OpenAI billing is separate from Azure. |
+| Handoff email | HTTPS email API adapter | Optional and disabled by default; configure a provider and budget before enabling. |
+
+Azure is the deployment target. Keep mock AI as the default and confirm Azure's actual free grants, PostgreSQL eligibility, region availability, and billing alerts before deploying. This is a development baseline, not a production readiness claim. PostgreSQL free-tier selection is a separate portal step.
+
+## Scope
+
+The pilot supports English general support enquiries from approved public pages and documents. It includes organization isolation, source status, evidence-backed answers, citations, abstention, usage metering, evaluation, and email notification on human handoff.
+
+It excludes private student data, student-specific inquiries, medical advice, admissions or eligibility decisions, autonomous actions, social media pages, and unlimited usage. Nestuge is a later read-only connector, limited to approved product and public hub content; no customer, transaction, membership-only, or write access.
+
+## Completion path
+
+1. Implement and verify local request contracts, deterministic mock AI, and configuration defaults.
+2. Create an eligible Azure PostgreSQL development server, enable pgvector, apply the Azure migrations, and verify RLS and data ownership.
+3. Configure Entra External ID sign-in, organization membership roles, and API-side authorization before any tenant data endpoint.
+4. Build safe source ingestion, chunking, embeddings, tenant-scoped retrieval, and freshness tracking.
+5. Add an authenticated dashboard and a public chat endpoint only after secure assistant lookup, origin checks, quotas, evidence thresholds, citation validation, and abstention exist.
+6. Add handoff records and email delivery through a configurable HTTPS provider; keep the feature disabled without valid configuration.
+7. Connect the dashboard and replace the widget placeholder with accessible chat UI.
+8. Add a reusable connector framework, then implement Nestuge read-only sync for products and public hub content only.
+9. Evaluate at least 100 cases, including missing answers, conflicts, stale sources, prompt injection, visibility restrictions, tenant boundaries, email handoff, latency, and cost.
+10. Use free development hosting only for development/staging; complete security, backup, reliability, and quality review before any public pilot.
+
+## Non-negotiable rules
+
+- Mock AI is the default. No live AI provider is selected until costs and quality are reviewed.
+- Provider keys and database URLs stay server-side.
+- A public chatbot ID is not authorization.
+- PostgreSQL RLS supports, but does not replace, backend authorization.
+- A response without sufficient approved evidence must abstain.
+- Nestuge access is read-only and limited to approved products and public hub content.
+- Never ingest members-only content, customer/member records, or transaction data in the first connector.
+- Handoff email must not include unnecessary conversation content or sensitive information.
+
+## Current progress
+
+Status for the local prototype as of 2026-12-17:
+
+| Roadmap item | Status |
+|---|---|
+| Local contracts, mock AI, and configuration defaults | Complete for the local prototype. |
+| Azure PostgreSQL development server and RLS verification | Local PostgreSQL is in use; Azure provisioning and hosted RLS verification remain pending. |
+| Entra sign-in and organization membership | API token validation and route guards exist. Dashboard MSAL sign-in is implemented; tenant app registration, configuration values, and linking existing development membership remain pending. |
+| Safe source ingestion and tenant-scoped retrieval | Public website ingestion, full-text retrieval, and manual source refresh are implemented locally. Embedding-based retrieval and scheduled freshness checks remain future work. |
+| Dashboard and public widget | Local dashboard and origin-scoped widget are implemented. Production identity configuration is still required before hosted use. |
+| Human handoff | Not implemented. A disabled email adapter exists; an opt-in request flow and handoff records are still needed. |
+| Connector framework and Nestuge read-only sync | Not started. |
+| Evaluation and hosted pilot readiness | Not complete; the evaluation set, Azure setup, and security review remain pending. |
+
+The next work is to register the Entra SPA and API, add their values to the local environment files, and link the existing workspace membership to the signed-in user's validated `sub`. Do not move to Azure hosting until those steps and the remaining security review are complete.
