@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(default=20, ge=1, le=10000)
     widget_requests_per_minute: int = Field(default=60, ge=1, le=10000)
     widget_requests_per_day: int = Field(default=1000, ge=1, le=1000000)
-    support_email_provider: Literal["disabled", "resend"] = "disabled"
+    support_email_provider: Literal["disabled", "mock", "resend"] = "disabled"
     support_email_api_key: str = ""
     support_email_from: str = ""
     oidc_issuer: str = ""
@@ -42,7 +42,9 @@ class Settings(BaseSettings):
             raise ValueError("LLM_API_KEY is required when LLM_PROVIDER is not mock")
         if self.llm_provider != "mock" and not self.llm_model:
             raise ValueError("LLM_MODEL is required when LLM_PROVIDER is not mock")
-        if self.support_email_provider != "disabled":
+        if self.support_email_provider == "mock" and self.app_env != "development":
+            raise ValueError("SUPPORT_EMAIL_PROVIDER=mock is allowed only in development")
+        if self.support_email_provider == "resend":
             if not self.support_email_api_key:
                 raise ValueError("SUPPORT_EMAIL_API_KEY is required when support email is enabled")
             if not self.support_email_from:

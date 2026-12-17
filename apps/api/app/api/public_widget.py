@@ -280,18 +280,24 @@ async def request_human_handoff(public_id: UUID, request: Request) -> JSONRespon
         )
     except (httpx.HTTPError, ValueError):
         await _complete_handoff_delivery(
-            handoff_id, organization_id, assistant_id, origin, succeeded=False
+            handoff_id, organization_id, assistant_id, origin, delivery_status="failed"
         )
         raise HTTPException(
             status_code=502,
             detail="The request was saved, but the email could not be delivered. Please try again later.",
         )
 
+    delivery_status = "simulated" if settings.support_email_provider == "mock" else "sent"
     await _complete_handoff_delivery(
-        handoff_id, organization_id, assistant_id, origin, succeeded=True
+        handoff_id, organization_id, assistant_id, origin, delivery_status=delivery_status
+    )
+    message = (
+        "Your test request was recorded. No email was sent."
+        if delivery_status == "simulated"
+        else "Your question has been sent to the team."
     )
     return _json_response(
-        {"status": "sent", "message": "Your question has been sent to the team."},
+        {"status": delivery_status, "message": message},
         origin,
     )
 
@@ -302,14 +308,14 @@ async def _complete_handoff_delivery(
     assistant_id: UUID,
     origin: str,
     *,
-    succeeded: bool,
+    delivery_status: str,
 ) -> None:
     try:
         async with database_pool.connection() as connection, connection.transaction():
             await connection.execute("select set_config('app.request_origin', %s, true)", (origin,))
             await connection.execute(
                 "select public.complete_public_widget_handoff(%s, %s, %s, %s, %s)",
-                (handoff_id, organization_id, assistant_id, origin, succeeded),
+                (handoff_id, organization_id, assistant_id, origin, delivery_status),
             )
     except PostgresError:
         logger.exception("widget_handoff_status_update_failed", extra={"assistant_id": str(assistant_id)})

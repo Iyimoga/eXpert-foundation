@@ -15,6 +15,13 @@ class DisabledHandoffNotifier:
         return None
 
 
+class MockHandoffNotifier:
+    """Accept a local test handoff without sending email or contacting a provider."""
+
+    async def notify(self, notification: HandoffNotification) -> None:
+        return None
+
+
 class ResendHandoffNotifier:
     """Send a minimal handoff email through Resend's HTTPS API."""
 
@@ -59,6 +66,8 @@ class ResendHandoffNotifier:
 
 
 def create_handoff_notifier(settings: Settings) -> HandoffNotifier:
+    if settings.support_email_provider == "mock":
+        return MockHandoffNotifier()
     if settings.support_email_provider == "resend":
         return ResendHandoffNotifier(
             api_key=settings.support_email_api_key,

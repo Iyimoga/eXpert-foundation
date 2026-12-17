@@ -58,7 +58,7 @@ The dashboard validates configuration and requires sign-in outside development. 
 
 ### Human follow-up
 
-The dashboard can store an organization's support email. When the assistant abstains, a visitor may explicitly choose to send that question to the team; the widget tells them what will be shared and asks them not to include sensitive or personal records. Requests are saved with delivery status for managers. The widget only offers this when a support email is saved and the API is configured with `SUPPORT_EMAIL_PROVIDER=resend`, `SUPPORT_EMAIL_API_KEY`, and `SUPPORT_EMAIL_FROM`. Apply the migrations with `python scripts/setup_local_database.py` after updating the API package.
+The dashboard can store an organization's support email. When the assistant abstains, a visitor may explicitly choose to send that question to the team; the widget tells them what will be shared and asks them not to include sensitive or personal records. Requests are saved with delivery status for managers. The widget offers this when a support email is saved and the API provider is configured. Use `SUPPORT_EMAIL_PROVIDER=mock` only in development to record a simulated handoff without sending email; use `resend` with `SUPPORT_EMAIL_API_KEY` and `SUPPORT_EMAIL_FROM` for real email delivery. Apply the migrations with `python scripts/setup_local_database.py` after updating the API package.
 
 After pulling a new application change, update the local Python package and apply any new migrations with:
 
