@@ -77,7 +77,7 @@
         const result = await response.json();
         if (!response.ok) throw new Error(result.detail || "Could not send your request. Please contact the organization directly.");
         status.textContent = result.message || "Your question has been sent to the team.";
-        button.textContent = "Request sent";
+        button.textContent = result.status === "simulated" ? "Test request recorded" : "Email sent";
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : "Could not send your request. Please try again later.";
         button.disabled = false;

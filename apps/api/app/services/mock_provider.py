@@ -1,6 +1,7 @@
 """Deterministic local provider for tests and offline development."""
 
 import re
+from dataclasses import dataclass
 
 from app.services.contracts import GenerationRequest, GenerationResult
 
@@ -15,15 +16,41 @@ QUESTION_FILLER = {
 PRICE_QUESTION = re.compile(r"\b(?:price|prices|cost|costs|fee|fees|charge|charges|tuition)\b|how\s+much", re.I)
 PRICE_VALUE = re.compile(r"(?P<currency>₦|NGN|N)\s*(?P<amount>\d[\d,]*(?:\.\d{1,2})?)", re.I)
 COURSE_LIST_QUESTION = re.compile(
-    r"\b(?:courses?\s+offered|what\s+courses?|which\s+courses?|list\s+(?:of\s+)?courses?|"
-    r"available\s+courses?|course\s+offerings?)\b",
+    r"\b(?:courses?\s+offered|what\s+(?:courses?|training\s+programs?)|"
+    r"which\s+.{0,35}\bcourses?\b|list\b.{0,35}\bcourses?\b|"
+    r"show\b.{0,35}\bcourses?\b|full\s+course\s+catalog|course\s+catalog|"
+    r"available\s+courses?|course\s+offerings?|which\s+classes?\s+.{0,25}available)\b",
     re.I,
 )
 COURSE_HEADER = re.compile(
-    r"\b(?:\d+\s+(?i:weeks?|months?|years?)|"
+    r"\b(?P<duration>\d+\s+(?i:weeks?|months?|years?)|"
     r"(?i:one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(?i:weeks?|months?|years?))"
     r"\s+(?P<name>[A-Z][A-Za-z0-9&+/#-]*(?:\s+[A-Z][A-Za-z0-9&+/#-]*)?)"
 )
+COURSE_LIST_WITH_NAMED_ITEMS = re.compile(r"\b(?:do you (?:teach|offer|have)|courses?\s+(?:like|such as))\b.*\b(?:and|or)\b", re.I)
+COURSE_PRICE_LIST = re.compile(r"\b(?:all|each|every)\b.{0,50}\bcourses?\b|\bcourses?\b.{0,50}\b(?:all|each|every)\b", re.I)
+PRICE_CHANGE_REQUEST = re.compile(r"\b(?:discount|scholarship|changed|change|recently|promotion|special offer|refund)\b", re.I)
+INSTALLMENT_REQUEST = re.compile(r"\b(?:install?ments?|instalments?)\b", re.I)
+
+COURSE_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("JavaScript Development", ("javascript development", "javascript", "js development")),
+    ("C++ Programming", ("c++ programming", "c plus plus", "c++", "cpp")),
+    ("Artificial Intelligence", ("artificial intelligence", "ai")),
+    ("Machine Learning", ("machine learning", "ml")),
+    ("Python Programming", ("python programming", "python")),
+    ("Web Development", ("website development", "web development", "web dev", "website dev")),
+    ("Data Science", ("data science",)),
+    ("Graphic Design", ("graphic design", "design")),
+    ("Java Programming", ("java programming", "java")),
+)
+
+
+@dataclass(frozen=True)
+class CourseSection:
+    name: str
+    duration: str | None
+    content: str
+    source_id: str
 
 
 def _question_terms(question: str) -> list[str]:
@@ -34,26 +61,166 @@ def _question_terms(question: str) -> list[str]:
     ]
 
 
-def _answer_price_question(request: GenerationRequest, terms: list[str]) -> tuple[str, str] | None:
-    if not terms:
-        return None
-    topic_pattern = re.compile(r"\b" + r"[\W_]+".join(map(re.escape, terms)) + r"\b", re.I)
+def _course_sections(request: GenerationRequest) -> list[CourseSection]:
+    """Split retrieved course catalog text into duration/title/description/price sections."""
+    sections: dict[str, CourseSection] = {}
     for evidence in request.evidence:
-        topic = topic_pattern.search(evidence.content)
-        if not topic:
+        header_matches = list(COURSE_HEADER.finditer(evidence.content))
+        candidates = [
+            (match.start(), " ".join(match.group("name").split()), " ".join(match.group("duration").split()))
+            for match in header_matches
+        ]
+        for match in re.finditer(r"\bC\+\+\s+Programming\b", evidence.content):
+            if not any(name.casefold() == "c++ programming" for _, name, _ in candidates):
+                candidates.append((match.start(), "C++ Programming", None))
+        candidates.sort(key=lambda item: item[0])
+
+        for index, (start, name, duration) in enumerate(candidates):
+            end = candidates[index + 1][0] if index + 1 < len(candidates) else len(evidence.content)
+            section = CourseSection(
+                name=name,
+                duration=duration,
+                content=evidence.content[start:end].strip(),
+                source_id=evidence.source_id,
+            )
+            key = name.casefold()
+            previous = sections.get(key)
+            score = (bool(section.duration), bool(PRICE_VALUE.search(section.content)), len(section.content))
+            previous_score = (
+                (bool(previous.duration), bool(PRICE_VALUE.search(previous.content)), len(previous.content))
+                if previous
+                else (False, False, 0)
+            )
+            if previous is None or score > previous_score:
+                sections[key] = section
+    return list(sections.values())
+
+
+def _course_mentions(question: str, sections: list[CourseSection]) -> list[CourseSection]:
+    found: dict[str, CourseSection] = {}
+    for canonical, aliases in COURSE_ALIASES:
+        section = next((item for item in sections if item.name.casefold() == canonical.casefold()), None)
+        if section is None:
             continue
-        price = PRICE_VALUE.search(evidence.content, topic.end())
-        if not price:
-            continue
-        currency = "₦" if price.group("currency").upper() in {"N", "NGN"} else price.group("currency")
-        amount = price.group("amount").replace(",", "")
-        if "." in amount:
-            whole, fraction = amount.split(".", 1)
-            amount = f"{int(whole):,}.{fraction}"
-        else:
-            amount = f"{int(amount):,}"
-        topic_label = " ".join(terms).title()
-        return f"The {topic_label} course costs {currency}{amount} per course.", evidence.source_id
+        for alias in aliases:
+            if re.search(r"(?<![\w])" + re.escape(alias) + r"(?![\w])", question, re.I):
+                found[canonical.casefold()] = section
+                break
+    return [item for item in sections if item.name.casefold() in found]
+
+
+def _format_price(match: re.Match[str]) -> str:
+    currency = "₦" if match.group("currency").upper() in {"N", "NGN"} else match.group("currency")
+    amount = match.group("amount").replace(",", "")
+    if "." in amount:
+        whole, fraction = amount.split(".", 1)
+        amount = f"{int(whole):,}.{fraction}"
+    else:
+        amount = f"{int(amount):,}"
+    return f"{currency}{amount}"
+
+
+def _section_price(section: CourseSection) -> str | None:
+    match = PRICE_VALUE.search(section.content)
+    return _format_price(match) if match else None
+
+
+def _price_from_question(question: str) -> int | None:
+    value = PRICE_VALUE.search(question)
+    if value:
+        return int(value.group("amount").replace(",", "").split(".", 1)[0])
+    shorthand = re.search(r"\b(\d+(?:\.\d+)?)\s*k\b", question, re.I)
+    if shorthand:
+        return int(float(shorthand.group(1)) * 1000)
+    return None
+
+
+def _answer_price_question(request: GenerationRequest, question: str) -> tuple[str, tuple[str, ...]] | None:
+    if PRICE_CHANGE_REQUEST.search(question):
+        return None
+    sections = _course_sections(request)
+    if not sections:
+        return None
+
+    if INSTALLMENT_REQUEST.search(question):
+        for evidence in request.evidence:
+            match = re.search(r"[^.]*\binstal?ments?\b[^.]*\.", evidence.content, re.I)
+            if match:
+                return match.group(0).strip(), (evidence.source_id,)
+
+    prices = [(section, _section_price(section)) for section in sections]
+    available_prices = [(section, price) for section, price in prices if price]
+    requested_amount = _price_from_question(question)
+    if requested_amount is not None and not _course_mentions(question, sections):
+        matching = [(section, price) for section, price in available_prices if int(re.sub(r"\D", "", price)) == requested_amount]
+        if matching:
+            answer = "Courses at this price: " + "; ".join(
+                f"{section.name} ({price} per course)" for section, price in matching
+            ) + "."
+            return answer, tuple(dict.fromkeys(section.source_id for section, _ in matching))
+
+    requested = _course_mentions(question, sections)
+    if re.search(r"\ball\b", question, re.I) and requested_amount is not None:
+        priced = [(section, price) for section, price in available_prices]
+        exceptions = [
+            (section, price)
+            for section, price in priced
+            if int(re.sub(r"\D", "", price)) != requested_amount
+        ]
+        if not exceptions:
+            expected = next((price for _, price in priced), f"₦{requested_amount:,}")
+            return f"Yes. Each listed course costs {expected} per course.", tuple(
+                dict.fromkeys(section.source_id for section, _ in priced)
+            )
+        expected_text = f"₦{requested_amount:,}"
+        exception_text = "; ".join(f"{section.name} costs {price}" for section, price in exceptions)
+        return f"No. The exceptions are {exception_text}; the other listed courses cost {expected_text} per course.", tuple(
+            dict.fromkeys(section.source_id for section, _ in priced)
+        )
+
+    if COURSE_PRICE_LIST.search(question) or re.search(r"\b(?:list|show|give me)\b.{0,45}\b(?:fees?|prices?)\b", question, re.I):
+        answer = "Course fees listed on the approved page:\n" + "\n".join(
+            f"• {section.name}: {price} per course"
+            for section, price in available_prices
+        )
+        if answer.endswith("page:\n"):
+            return None
+        return answer, tuple(dict.fromkeys(section.source_id for section, _ in available_prices))
+
+    if len(requested) >= 2 and re.search(r"\b(?:compare|more|less|cheaper|difference|and|versus|vs\.?|than)\b", question, re.I):
+        selected = [(section, _section_price(section)) for section in requested]
+        selected = [(section, price) for section, price in selected if price]
+        if len(selected) < 2:
+            return None
+        comparison = "; ".join(f"{section.name} costs {price}" for section, price in selected)
+        if re.search(r"\b(?:does|is)\b.*\bmore than\b", question, re.I):
+            first_value = int(re.sub(r"\D", "", selected[0][1]))
+            second_value = int(re.sub(r"\D", "", selected[1][1]))
+            relation = "Yes" if first_value > second_value else "No"
+            comparison = f"{relation}. " + comparison
+        return comparison + " per course.", tuple(dict.fromkeys(section.source_id for section, _ in selected))
+
+    if re.search(r"\ball\b", question, re.I) and requested:
+        selected = [(section, _section_price(section)) for section in sections]
+        selected = [(section, price) for section, price in selected if price]
+        amounts = {price for _, price in selected}
+        if len(amounts) == 1:
+            return f"Yes. Each listed course costs {next(iter(amounts))} per course.", tuple(dict.fromkeys(section.source_id for section, _ in selected))
+        return "No. Course fees vary: " + "; ".join(
+            f"{section.name}: {price}" for section, price in selected
+        ) + ".", tuple(dict.fromkeys(section.source_id for section, _ in selected))
+
+    if len(requested) == 1:
+        section = requested[0]
+        price = _section_price(section)
+        if price is None:
+            return None
+        if requested_amount is not None:
+            actual_amount = int(re.sub(r"\D", "", price))
+            if re.search(r"\b(?:is|does|do)\b", question, re.I):
+                relation = "Yes" if actual_amount == requested_amount else "No"
+                return f"{relation}. The {section.name} course costs {price} per course.", (section.source_id,)
+        return f"The {section.name} course costs {price} per course.", (section.source_id,)
     return None
 
 
@@ -78,24 +245,93 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
     return best_sentence[:600], source_id
 
 
-def _course_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
-    courses: dict[str, str] = {}
-    source_ids: list[str] = []
-    for evidence in request.evidence:
-        found_course = False
-        for match in COURSE_HEADER.finditer(evidence.content):
-            name = " ".join(match.group("name").split())
-            normalized = name.casefold()
-            if normalized not in courses:
-                courses[normalized] = name
-            found_course = True
-        if found_course:
-            source_ids.append(evidence.source_id)
-    if not courses:
+def _focused_course_excerpt(
+    question: str, terms: list[str], sections: list[CourseSection]
+) -> tuple[str, str] | None:
+    requested = _course_mentions(question, sections)
+    if not requested:
         return None
-    names = list(courses.values())
-    answer = "The courses offered are:\n" + "\n".join(f"• {name}" for name in names)
-    return answer, tuple(dict.fromkeys(source_ids))
+    if re.search(r"\bbeginner\b", question, re.I):
+        for section in requested:
+            sentence = next(
+                (part.strip() for part in re.split(r"(?<=[.!?])\s+", section.content)
+                 if re.search(r"from zero|beginner|no experience", part, re.I)),
+                None,
+            )
+            if sentence:
+                return sentence[:600], section.source_id
+
+    filler = QUESTION_FILLER | {"web", "development", "website", "python", "programming", "java", "javascript", "data", "science", "machine", "learning", "artificial", "intelligence", "graphic", "design", "c", "cpp", "ai", "ml"}
+    focused_terms = [term for term in terms if term not in filler]
+    if not focused_terms:
+        section = requested[0]
+        details: list[str] = []
+        if section.duration:
+            details.append(f"a {section.duration.lower()} course")
+        price = _section_price(section)
+        if price:
+            details.append(f"the fee is {price}")
+        if details:
+            answer = f"Great choice! We offer {section.name}: " + " and ".join(details) + "."
+            answer += " Would you like to know what the course covers?"
+        else:
+            answer = f"Great choice! {section.name} is one of our courses. What would you like to know about it?"
+        return answer, section.source_id
+
+    candidates: list[tuple[int, str, str]] = []
+    for section in requested:
+        for sentence in re.split(r"(?<=[.!?])\s+", section.content):
+            sentence_terms = set(re.findall(r"[a-z0-9]+", sentence.casefold()))
+            overlap = sum(term in sentence_terms for term in set(focused_terms))
+            if overlap:
+                candidates.append((overlap, sentence.strip(), section.source_id))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    best_score, sentence, source_id = candidates[0]
+    if focused_terms and best_score < min(2, len(set(focused_terms))):
+        return None
+    return sentence[:600], source_id
+
+
+def _course_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
+    sections = _course_sections(request)
+    if not sections:
+        return None
+    requested = _course_mentions(request.question, sections)
+    if re.search(r"\bprogramming\b", request.question, re.I) and not requested:
+        programming_names = {"python programming", "web development", "java programming", "javascript development", "c++ programming"}
+        requested = [section for section in sections if section.name.casefold() in programming_names]
+    if not requested:
+        requested = sections
+    answer = "The courses offered are:\n" + "\n".join(f"• {section.name}" for section in requested)
+    source_ids = tuple(dict.fromkeys(section.source_id for section in requested))
+    return answer, source_ids
+
+
+def _specific_course_confirmation(question: str, sections: list[CourseSection]) -> tuple[str, str] | None:
+    if not re.search(r"\b(?:do you (?:have|teach|offer)|is .+ one of your courses|can i (?:take|enroll in))\b", question, re.I):
+        return None
+    requested = _course_mentions(question, sections)
+    if len(requested) != 1:
+        return None
+    section = requested[0]
+    return f"Yes. {section.name} is one of the courses offered.", section.source_id
+
+
+def _answer_course_duration(question: str, sections: list[CourseSection]) -> tuple[str, tuple[str, ...]] | None:
+    requested = _course_mentions(question, sections)
+    if re.search(r"\ball\b|\beach\b|\bevery\b", question, re.I):
+        selected = [section for section in sections if section.duration]
+        if selected:
+            answer = "Course durations listed on the approved page:\n" + "\n".join(
+                f"• {section.name}: {section.duration}" for section in selected
+            )
+            return answer, tuple(dict.fromkeys(section.source_id for section in selected))
+    if len(requested) == 1 and requested[0].duration:
+        section = requested[0]
+        return f"The {section.name} course lasts {section.duration.lower()}.", (section.source_id,)
+    return None
 
 
 class MockLLMProvider:
@@ -114,7 +350,14 @@ class MockLLMProvider:
                 model=self.model_name,
             )
 
-        if COURSE_LIST_QUESTION.search(request.question):
+        question = request.question
+        terms = _question_terms(question)
+        sections = _course_sections(request)
+        if PRICE_QUESTION.search(question):
+            focused = _answer_price_question(request, question)
+        elif re.search(r"\b(?:how long|duration|how many (?:weeks|months))\b", question, re.I):
+            focused = _answer_course_duration(question, sections)
+        elif COURSE_LIST_QUESTION.search(question) or COURSE_LIST_WITH_NAMED_ITEMS.search(question):
             catalog = _course_list(request)
             if catalog is not None:
                 answer, source_ids = catalog
@@ -124,12 +367,20 @@ class MockLLMProvider:
                     provider=self.provider_name,
                     model=self.model_name,
                 )
-
-        terms = _question_terms(request.question)
-        if PRICE_QUESTION.search(request.question):
-            focused = _answer_price_question(request, terms)
+            focused = None
         else:
-            focused = _focused_excerpt(request, terms)
+            confirmation = _specific_course_confirmation(question, sections)
+            if confirmation:
+                answer, source_id = confirmation
+                return GenerationResult(
+                    answer=answer,
+                    cited_source_ids=(source_id,),
+                    provider=self.provider_name,
+                    model=self.model_name,
+                )
+            focused = _focused_course_excerpt(question, terms, sections)
+            if focused is None and not _course_mentions(question, sections):
+                focused = _focused_excerpt(request, terms)
         if focused is None:
             return GenerationResult(
                 answer=(

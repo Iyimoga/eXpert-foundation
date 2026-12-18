@@ -31,34 +31,47 @@ Do not deploy until subscription free grants, resource region, and expected char
 Prerequisites: Git, Python 3.12+, Node.js LTS with npm, and Docker Desktop for the local PostgreSQL/pgvector service. Azure CLI/Bicep are needed only when preparing a deployment.
 
 ```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-docker compose up -d postgres
-python scripts/setup_local_database.py
+scripts\prepare_local.ps1
 ```
+
+For later sessions, open PowerShell in the project root, activate `.venv`, and run `scripts\prepare_local.ps1` before starting the API and dashboard. It starts PostgreSQL if needed, waits for it to accept connections, and applies pending migrations. If Docker Desktop is not running, start it first. This avoids connection-refused errors from running the migration script before the database is online.
+
+If activation or Python fails because the old environment points to a Python installation that has moved, recreate the environment once (this keeps the old folder as a backup):
+
+```powershell
+deactivate
+Rename-Item .venv .venv-stale
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+scripts\prepare_local.ps1
+```
+
+If `py -3.12` is unavailable, install Python 3.12 and select **Add Python to PATH**, then use `python -m venv .venv` in place of that line.
 
 The local database uses pgvector and a restricted `expert_app` role. `.env.example` includes local-only database credentials and a development identity for trying workspace creation. `DEV_AUTH_SUBJECT` is rejected unless `APP_ENV=development`; never set it in Azure or production.
 
 ### Dashboard sign-in
 
-The dashboard uses Microsoft Authentication Library (MSAL) with the authorization code flow and PKCE. Leave the frontend Entra values blank for local development; the API then uses `DEV_AUTH_SUBJECT`. To use real sign-in, register the dashboard as a **single-page application**, configure its exact redirect URL, expose an API access scope, and grant the dashboard permission to request that scope. Microsoft documents this SPA flow through MSAL and PKCE. ([Microsoft Entra SPA sign-in](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-spa-sign-in), [MSAL Browser initialization](https://learn.microsoft.com/en-us/entra/msal/javascript/browser/initialization))
+The dashboard uses Microsoft Authentication Library (MSAL) with the authorization code flow and PKCE. Leave the frontend Entra values blank for local development; the API then uses `DEV_AUTH_SUBJECT`. To use real sign-in, register the dashboard as a **single-page application**, configure its exact redirect URL, expose an API access scope, and grant the dashboard permission to request that scope. For an External ID tenant, the authority uses its `ciamlogin.com` domain. ([Microsoft Entra External ID SPA setup](https://learn.microsoft.com/en-us/entra/external-id/customers/tutorial-single-page-app-react-sign-in-prepare-app), [MSAL Browser initialization](https://learn.microsoft.com/en-us/entra/msal/javascript/browser/initialization))
 
 Copy `apps/dashboard/.env.example` to `apps/dashboard/.env.local` and set:
 
 - `NEXT_PUBLIC_ENTRA_CLIENT_ID`: the dashboard SPA application's client ID.
-- `NEXT_PUBLIC_ENTRA_AUTHORITY`: the authority URL for the External ID tenant.
+- `NEXT_PUBLIC_ENTRA_AUTHORITY`: the External ID authority, such as `https://<tenant-subdomain>.ciamlogin.com/`.
 - `NEXT_PUBLIC_ENTRA_API_SCOPE`: the API scope, such as `api://<api-app-client-id>/access_as_user`.
 - `NEXT_PUBLIC_API_BASE_URL`: the API's reachable base URL.
 
-In the root `.env`, set `OIDC_ISSUER`, `OIDC_AUDIENCE`, and `OIDC_JWKS_URL` to the matching API access-token values from the tenant's OpenID configuration. Keep `DEV_AUTH_SUBJECT` limited to local development. Frontend values are public identifiers; do not put client secrets in the dashboard. For an existing workspace created with `DEV_AUTH_SUBJECT`, the signed-in Entra user's `sub` must be linked to its membership before that user can see it.
+In the root `.env`, set `OIDC_ISSUER` and `OIDC_JWKS_URL` to the `issuer` and `jwks_uri` from the External ID OpenID configuration document at `https://<tenant-subdomain>.ciamlogin.com/<tenant-id>/v2.0/.well-known/openid-configuration`. Set `OIDC_AUDIENCE` to the API app's client ID when it issues v2 access tokens. Keep `DEV_AUTH_SUBJECT` limited to local development. Frontend values are public identifiers; do not put client secrets in the dashboard.
 
-The dashboard validates configuration and requires sign-in outside development. Protected dashboard requests acquire an API access token silently and send it as a bearer token. Local development continues to work without an Entra tenant.
+To test real sign-in locally, register `http://localhost:3000` as the SPA redirect URI, grant the SPA delegated permission to the API scope, set both environment files, then restart the API and dashboard. Sign in and create a temporary test workspace; the existing local workspace belongs to `DEV_AUTH_SUBJECT`, so it will not automatically appear under the Entra user's identity. Confirm the dashboard shows the signed-in account and that the new workspace loads. The API validates the access token's signature, issuer, and audience on the protected workspace request. The tenant and application registrations must be configured before this test can run.
 
 ### Human follow-up
 
-The dashboard can store an organization's support email. When the assistant abstains, a visitor may explicitly choose to send that question to the team; the widget tells them what will be shared and asks them not to include sensitive or personal records. Requests are saved with delivery status for managers. The widget offers this when a support email is saved and the API provider is configured. Use `SUPPORT_EMAIL_PROVIDER=mock` only in development to record a simulated handoff without sending email; use `resend` with `SUPPORT_EMAIL_API_KEY` and `SUPPORT_EMAIL_FROM` for real email delivery. Apply the migrations with `python scripts/setup_local_database.py` after updating the API package.
+The dashboard can store an organization's support email. When the assistant abstains, a visitor may explicitly choose to send that question to the team; the widget tells them what will be shared and asks them not to include sensitive or personal records. Requests are saved with delivery status for managers. The widget offers this when a support email is saved and the API provider is configured. The current local setting `SUPPORT_EMAIL_PROVIDER=mock` records a test handoff and deliberately sends no email; the widget labels this **Test request recorded**. For live delivery, configure a Resend sending API key and a verified sender address/domain, set `SUPPORT_EMAIL_PROVIDER=resend`, `SUPPORT_EMAIL_API_KEY`, and `SUPPORT_EMAIL_FROM` in the root `.env`, then restart the API. Use a sending-only key and keep it out of the dashboard and chat. Resend accepts requests only when the sender is authorized for the account; see [Resend email API](https://resend.com/features/email-api) and [domain verification guide](https://resend.com/docs/dashboard/domains/introduction). Apply the migrations with `python scripts/setup_local_database.py` after updating the API package.
 
 After pulling a new application change, update the local Python package and apply any new migrations with:
 
@@ -67,7 +80,7 @@ pip install -e ".[dev]"
 python scripts/setup_local_database.py
 ```
 
-The first source workflow accepts one public HTTPS page at a time, stores its extracted text in tenant-scoped PostgreSQL chunks, and uses PostgreSQL full-text search without paid embeddings. It rejects private/local destinations, rechecks DNS at connection time, limits redirects, and caps page size. Text retrieval is prepared; answer generation from those sources is the next feature.
+The source workflow accepts an administrator-approved public HTTPS page, then indexes that page and up to nine linked pages on the same hostname, prioritizing course and program links. It stores extracted text in tenant-scoped PostgreSQL chunks and uses PostgreSQL full-text search without paid embeddings. It rejects private/local destinations, rechecks DNS at connection time, limits redirects, page count, crawl time, and page size.
 
 In terminal 1, start the API from the project root:
 

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import psycopg
 from dotenv import dotenv_values
+from psycopg import OperationalError
 from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +21,16 @@ def main() -> None:
     if not admin_url or not app_password:
         raise SystemExit("Set DATABASE_ADMIN_URL and DATABASE_APP_PASSWORD in .env first.")
 
-    with psycopg.connect(admin_url, autocommit=True) as connection:
+    try:
+        connection = psycopg.connect(admin_url, autocommit=True)
+    except OperationalError as exc:
+        raise SystemExit(
+            "Could not connect to the local PostgreSQL database. Start it first with "
+            "'docker compose up -d postgres', wait for it to become healthy, then rerun "
+            "this script. Original error: " + str(exc).splitlines()[0]
+        ) from exc
+
+    with connection:
         connection.execute(
             """
             create table if not exists public.expert_schema_migrations (

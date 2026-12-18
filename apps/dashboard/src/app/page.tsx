@@ -124,7 +124,7 @@ export default function DashboardHome() {
       if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not add this source.");
       setSources((current) => [{ id: result.id, title: result.title, url: result.url, status: result.status }, ...current]);
       setSourceUrl("");
-      setSourceMessage(`Added and indexed ${result.chunks_created} content sections.`);
+      setSourceMessage(`Indexed ${result.pages_indexed} pages and ${result.chunks_created} content sections.`);
     } catch (error) {
       setSourceError(error instanceof Error ? error.message : "Could not add this source. Please retry.");
     } finally {
@@ -132,9 +132,9 @@ export default function DashboardHome() {
     }
   }
 
-  async function removeFailedSource(source: Source) {
-    if (!organizationId || !assistantId || source.status !== "failed") return;
-    if (!window.confirm(`Remove the failed source “${source.title}”?`)) return;
+  async function removeSource(source: Source) {
+    if (!organizationId || !assistantId || source.status === "processing") return;
+    if (!window.confirm(`Remove “${source.title}” and its indexed content? You can add the website again later.`)) return;
     setRemovingSourceId(source.id);
     setSourceError("");
     setSourceMessage("");
@@ -145,12 +145,12 @@ export default function DashboardHome() {
       );
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
-        throw new Error(typeof result.detail === "string" ? result.detail : "Could not remove this failed source.");
+        throw new Error(typeof result.detail === "string" ? result.detail : "Could not remove this source.");
       }
       setSources((current) => current.filter((item) => item.id !== source.id));
-      setSourceMessage("Failed source removed.");
+      setSourceMessage("Source and its indexed content removed.");
     } catch (error) {
-      setSourceError(error instanceof Error ? error.message : "Could not remove this failed source.");
+      setSourceError(error instanceof Error ? error.message : "Could not remove this source.");
     } finally {
       setRemovingSourceId("");
     }
@@ -171,7 +171,7 @@ export default function DashboardHome() {
       setSources((current) => current.map((item) => item.id === source.id
         ? { ...item, title: result.title, url: result.url, status: result.status }
         : item));
-      setSourceMessage(`Refreshed and indexed ${result.chunks_created} content sections.`);
+      setSourceMessage(`Refreshed ${result.pages_indexed} pages and indexed ${result.chunks_created} content sections.`);
     } catch (error) {
       setSourceError(error instanceof Error ? error.message : "Could not refresh this website. Please retry.");
     } finally {
@@ -330,11 +330,14 @@ export default function DashboardHome() {
           <div className="section-heading"><div><p className="eyebrow">A SIMPLE START</p><h2 id="getting-started-heading">What happens next</h2></div><a href="#sources">Read the setup guide <span>→</span></a></div>
           <ol>{steps.map(([number, title, copy]) => <li key={number}><span>{number}</span><div><h3>{title}</h3><p>{copy}</p></div></li>)}</ol>
         </section>
-        <section className="prototype-panel" id="sources"><p className="eyebrow">APPROVED KNOWLEDGE</p><h2>Public website sources</h2><p>Add a public HTTPS page. eXpert checks the destination, extracts readable text, and indexes it for this assistant.</p>
+        <section className="prototype-panel" id="sources"><p className="eyebrow">APPROVED KNOWLEDGE</p><h2>Public website sources</h2><p>Add a public HTTPS page. eXpert indexes that page and up to nine linked pages on the same website, prioritizing course and program pages.</p>
           <form className="source-form" onSubmit={addWebsiteSource}><label htmlFor="source-url">Website address</label><div className="source-entry"><input id="source-url" type="url" placeholder="https://example.com/admissions" value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)} required disabled={!assistantId || addingSource} /><button className="primary" type="submit" disabled={!assistantId || addingSource || !sourceUrl.trim()}>{addingSource ? "Adding…" : "Add source"}</button></div></form>
           {!assistantId && <p className="hint">Create your workspace first to add sources.</p>}
           {sourceError && <p className="form-error" role="alert">{sourceError}</p>}{sourceMessage && <p className="form-success" role="status">{sourceMessage}</p>}
-          {sources.length > 0 && <ul className="source-list">{sources.map((source) => <li key={source.id}><span><strong>{source.title}</strong><a href={source.url} target="_blank" rel="noreferrer">{source.url}</a></span><div className="source-actions"><small className={`source-status source-${source.status}`}>{source.status}</small>{source.status !== "processing" && <button className="source-refresh" type="button" onClick={() => refreshWebsiteSource(source)} disabled={Boolean(refreshingSourceId || removingSourceId)}>{refreshingSourceId === source.id ? "Refreshing…" : "Refresh"}</button>}{source.status === "failed" && <button className="source-remove" type="button" onClick={() => removeFailedSource(source)} disabled={Boolean(removingSourceId || refreshingSourceId)}>{removingSourceId === source.id ? "Removing…" : "Remove"}</button>}</div></li>)}</ul>}
+          {sources.length > 0 && <ul className="source-list">{sources.map((source) => {
+            const duplicate = sources.some((other) => other.id !== source.id && other.url?.replace(/\/$/, "").toLowerCase() === source.url?.replace(/\/$/, "").toLowerCase());
+            return <li key={source.id}><span><strong>{source.title}</strong><a href={source.url} target="_blank" rel="noreferrer">{source.url}</a></span><div className="source-actions"><small className={`source-status source-${source.status}`}>{source.status}</small>{source.status !== "processing" && <button className="source-refresh" type="button" onClick={() => refreshWebsiteSource(source)} disabled={Boolean(refreshingSourceId || removingSourceId)}>{refreshingSourceId === source.id ? "Refreshing…" : "Refresh"}</button>}{source.status !== "processing" && <button className="source-remove" type="button" onClick={() => removeSource(source)} disabled={Boolean(removingSourceId || refreshingSourceId)}>{removingSourceId === source.id ? "Removing…" : duplicate ? "Remove duplicate" : "Remove"}</button>}</div></li>;
+          })}</ul>}
         </section>
         <section className="prototype-panel" id="widget"><p className="eyebrow">WEBSITE CHAT</p><h2>{assistantStatus === "active" ? "Widget is ready to install" : "Publish your assistant"}</h2><p>Allow the exact website origin where the widget will be embedded. Visitors can then chat with the assistant using approved sources.</p>
           <form className="publish-form" onSubmit={updatePublishSettings}><label htmlFor="allowed-origins">Allowed website origins</label><input id="allowed-origins" value={allowedOrigins} onChange={(event) => setAllowedOrigins(event.target.value)} placeholder="https://example.com, https://www.example.com" disabled={!assistantId || saving || assistantStatus === "active"} /><p className="hint">Enter website origins only, separated by commas; don’t include page paths. For local testing, use http://localhost:3000.</p>

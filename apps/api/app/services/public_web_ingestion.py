@@ -3,8 +3,9 @@
 import asyncio
 import hashlib
 import ipaddress
+import re
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
 import aiohttp
@@ -28,6 +29,7 @@ class FetchedPage:
     title: str
     text: str
     content_hash: str
+    links: tuple[tuple[str, str], ...] = field(default_factory=tuple)
 
 
 def validate_source_url(url: str) -> str:
@@ -87,8 +89,63 @@ class PublicOnlyResolver(AbstractResolver):
         return None
 
 
-async def fetch_public_page(url: str) -> FetchedPage:
+async def _fetch_public_page(client: aiohttp.ClientSession, url: str) -> FetchedPage:
     current_url = validate_source_url(url)
+    for redirect_count in range(MAX_REDIRECTS + 1):
+        current_url = validate_source_url(current_url)
+        async with client.get(current_url, allow_redirects=False) as response:
+            if response.status in {301, 302, 303, 307, 308}:
+                location = response.headers.get("Location")
+                if not location or redirect_count == MAX_REDIRECTS:
+                    raise ValueError("Website redirected too many times or gave an invalid redirect.")
+                current_url = validate_source_url(urljoin(current_url, location))
+                continue
+            if response.status != 200:
+                raise ValueError(f"Website returned HTTP {response.status}.")
+            content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
+            if content_type not in {"text/html", "application/xhtml+xml", "text/plain"}:
+                raise ValueError("The address did not return a web page or plain text.")
+            if response.content_length is not None and response.content_length > MAX_PAGE_BYTES:
+                raise ValueError("The web page is larger than the 2 MB limit.")
+            chunks: list[bytes] = []
+            total_bytes = 0
+            async for block in response.content.iter_chunked(32 * 1024):
+                total_bytes += len(block)
+                if total_bytes > MAX_PAGE_BYTES:
+                    raise ValueError("The web page is larger than the 2 MB limit.")
+                chunks.append(block)
+            raw = b"".join(chunks)
+            decoded = raw.decode(response.charset or "utf-8", errors="replace")
+            links: list[tuple[str, str]] = []
+            if content_type == "text/plain":
+                title, text = current_url, decoded
+            else:
+                soup = BeautifulSoup(decoded, "html.parser")
+                title = soup.title.get_text(" ", strip=True) if soup.title else current_url
+                for anchor in soup.select("a[href]"):
+                    href = anchor.get("href", "").strip()
+                    if href:
+                        links.append((urljoin(current_url, href), anchor.get_text(" ", strip=True)))
+                for element in soup(["script", "style", "noscript", "nav", "footer", "header", "svg"]):
+                    element.decompose()
+                text = soup.get_text(" ", strip=True)
+            normalized_text = " ".join(text.split())
+            if len(normalized_text) < 40:
+                raise ValueError("The page does not contain enough readable content to index.")
+            if len(normalized_text) > MAX_TEXT_CHARS:
+                raise ValueError("The readable page content is larger than the 120,000 character limit.")
+            return FetchedPage(
+                url=current_url,
+                title=title[:500],
+                text=normalized_text,
+                content_hash=hashlib.sha256(normalized_text.encode("utf-8")).hexdigest(),
+                links=tuple(links),
+            )
+    raise ValueError("Could not fetch the approved website.")
+
+
+async def fetch_public_page(url: str) -> FetchedPage:
+    """Fetch one administrator-approved HTTPS page."""
     timeout = aiohttp.ClientTimeout(total=20, connect=5, sock_read=10)
     connector = aiohttp.TCPConnector(resolver=PublicOnlyResolver(), use_dns_cache=False, limit=2)
     headers = {
@@ -96,59 +153,67 @@ async def fetch_public_page(url: str) -> FetchedPage:
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
         "Accept-Encoding": "gzip, deflate",
     }
-
     async with aiohttp.ClientSession(
-        connector=connector,
-        timeout=timeout,
-        headers=headers,
-        trust_env=False,
-        auto_decompress=True,
+        connector=connector, timeout=timeout, headers=headers, trust_env=False, auto_decompress=True
     ) as client:
-        for redirect_count in range(MAX_REDIRECTS + 1):
-            current_url = validate_source_url(current_url)
-            async with client.get(current_url, allow_redirects=False) as response:
-                if response.status in {301, 302, 303, 307, 308}:
-                    location = response.headers.get("Location")
-                    if not location or redirect_count == MAX_REDIRECTS:
-                        raise ValueError("Website redirected too many times or gave an invalid redirect.")
-                    current_url = validate_source_url(urljoin(current_url, location))
+        return await _fetch_public_page(client, url)
+
+
+async def fetch_public_site(url: str, max_pages: int = 10) -> list[FetchedPage]:
+    """Fetch the approved page and a bounded set of links on the same hostname."""
+    root_url = validate_source_url(url)
+    root_host = urlsplit(root_url).hostname
+    timeout = aiohttp.ClientTimeout(total=20, connect=5, sock_read=10)
+    connector = aiohttp.TCPConnector(resolver=PublicOnlyResolver(), use_dns_cache=False, limit=2)
+    headers = {
+        "User-Agent": "eXpertKnowledgeBot/0.1 (+https://example.invalid/crawler-info)",
+        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
+        "Accept-Encoding": "gzip, deflate",
+    }
+    pages: list[FetchedPage] = []
+    seen = {root_url}
+    queue = [root_url]
+    try:
+        async with aiohttp.ClientSession(
+            connector=connector, timeout=timeout, headers=headers, trust_env=False, auto_decompress=True
+        ) as client, asyncio.timeout(60):
+            while queue and len(pages) < max(1, max_pages):
+                current = queue.pop(0)
+                try:
+                    page = await _fetch_public_page(client, current)
+                except (UnsafeSourceURL, ValueError, aiohttp.ClientError, TimeoutError, OSError):
+                    if not pages:
+                        raise
                     continue
-                if response.status != 200:
-                    raise ValueError(f"Website returned HTTP {response.status}.")
-                content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
-                if content_type not in {"text/html", "application/xhtml+xml", "text/plain"}:
-                    raise ValueError("The address did not return a web page or plain text.")
-                if response.content_length is not None and response.content_length > MAX_PAGE_BYTES:
-                    raise ValueError("The web page is larger than the 2 MB limit.")
-                chunks: list[bytes] = []
-                total_bytes = 0
-                async for block in response.content.iter_chunked(32 * 1024):
-                    total_bytes += len(block)
-                    if total_bytes > MAX_PAGE_BYTES:
-                        raise ValueError("The web page is larger than the 2 MB limit.")
-                    chunks.append(block)
-                raw = b"".join(chunks)
-                decoded = raw.decode(response.charset or "utf-8", errors="replace")
-                if content_type == "text/plain":
-                    title, text = current_url, decoded
-                else:
-                    soup = BeautifulSoup(decoded, "html.parser")
-                    title = soup.title.get_text(" ", strip=True) if soup.title else current_url
-                    for element in soup(["script", "style", "noscript", "nav", "footer", "header", "svg"]):
-                        element.decompose()
-                    text = soup.get_text(" ", strip=True)
-                normalized_text = " ".join(text.split())
-                if len(normalized_text) < 40:
-                    raise ValueError("The page does not contain enough readable text to index.")
-                if len(normalized_text) > MAX_TEXT_CHARS:
-                    raise ValueError("The readable page content is larger than the 120,000 character limit.")
-                return FetchedPage(
-                    url=current_url,
-                    title=title[:500],
-                    text=normalized_text,
-                    content_hash=hashlib.sha256(normalized_text.encode("utf-8")).hexdigest(),
-                )
-    raise ValueError("Could not fetch the approved website.")
+                if urlsplit(page.url).hostname != root_host:
+                    if not pages:
+                        raise UnsafeSourceURL("The approved website redirected to a different hostname.")
+                    continue
+                pages.append(page)
+                candidates: list[tuple[int, str]] = []
+                for link, label in page.links:
+                    try:
+                        normalized = validate_source_url(link)
+                    except UnsafeSourceURL:
+                        continue
+                    parsed = urlsplit(normalized)
+                    if parsed.hostname != root_host or normalized in seen:
+                        continue
+                    if parsed.path.lower().endswith((".pdf", ".png", ".jpg", ".jpeg", ".zip", ".doc", ".docx")):
+                        continue
+                    seen.add(normalized)
+                    priority = 0 if re.search(
+                        r"course|program|training|learn|academy|class", f"{label} {parsed.path}", re.I
+                    ) else 1
+                    candidates.append((priority, normalized))
+                candidates.sort(key=lambda item: item[0])
+                queue.extend(link for _, link in candidates)
+    except TimeoutError:
+        if not pages:
+            raise
+    if not pages:
+        raise ValueError("Could not fetch the approved website.")
+    return pages
 
 
 def chunk_text(content: str) -> list[str]:

@@ -1,1 +1,1 @@
-"""Tenant-scoped external platform integration contracts."""
+"""Tenant-scoped external platform integration contracts and policy layer."""

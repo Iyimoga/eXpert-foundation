@@ -28,6 +28,8 @@ class ExternalContent:
 
 @dataclass(frozen=True)
 class ConnectionContext:
+    """Tenant-scoped context; credential_reference is an opaque vault key, never a token."""
+
     organization_id: str
     connection_id: str
     credential_reference: str

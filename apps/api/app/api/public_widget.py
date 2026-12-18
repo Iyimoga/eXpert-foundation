@@ -1,6 +1,7 @@
 """Public, origin-scoped website widget endpoints."""
 
 import logging
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -162,7 +163,13 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
                     organization_id=str(organization_id),
                     chatbot_id=str(assistant_id),
                     query=payload.message,
-                    limit=5,
+                    limit=20 if re.search(
+                        r"\b(course|courses|training|program|programs|tuition|fee|fees|price|prices|"
+                        r"python|web development|website development|web dev|java|javascript|"
+                        r"data science|machine learning|artificial intelligence|graphic design|c\+\+)\b",
+                        payload.message,
+                        re.I,
+                    ) else 5,
                 )
                 evidence = await retriever.retrieve(retrieval_request)
     except HTTPException:

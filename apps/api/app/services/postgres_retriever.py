@@ -9,7 +9,16 @@ COMMON_QUESTION_WORDS = {
     "a", "about", "are", "can", "could", "do", "does", "for", "from", "give",
     "how", "i", "is", "it", "me", "of", "on", "please", "tell", "that", "the",
     "their", "them", "there", "this", "to", "what", "when", "where", "which", "who",
-    "why", "with", "would", "you", "your",
+    "why", "with", "would", "you", "your", "want", "learn", "learning",
+    "study", "studying", "interested", "interest", "take", "taking", "enroll",
+    "enrolling", "join", "joining", "start", "starting", "begin", "beginning",
+    "in", "at", "into", "about",
+}
+
+COURSE_SUBJECT_TERMS = {
+    "python", "web", "development", "website", "java", "javascript", "data",
+    "science", "machine", "learning", "artificial", "intelligence", "graphic",
+    "design", "programming", "cpp",
 }
 
 
@@ -25,14 +34,21 @@ class PostgresFullTextRetriever:
         ]
         if not terms:
             return []
+        # Course intent queries should rank the subject itself, not words such as
+        # "want", "learn", or "interested" that commonly appear in unrelated page text.
+        if set(terms) & COURSE_SUBJECT_TERMS:
+            terms = [term for term in terms if term in COURSE_SUBJECT_TERMS]
+        if not terms:
+            return []
         query_terms = " | ".join(dict.fromkeys(terms))
         cursor = await self.connection.execute(
             """
             with search_query as (
                 select to_tsquery('simple', %s) as terms
             )
-            select source.id, chunk.id, source.title, chunk.content,
-                   source.canonical_url,
+            select source.id, chunk.id,
+                   coalesce(chunk.metadata->>'title', source.title), chunk.content,
+                   coalesce(chunk.metadata->>'canonical_url', source.canonical_url),
                    ts_rank_cd(chunk.search_vector, search_query.terms) as score
             from public.document_chunks chunk
             join public.knowledge_sources source

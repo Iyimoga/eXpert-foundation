@@ -52,7 +52,7 @@ It excludes private student data, student-specific inquiries, medical advice, ad
 
 ## Current progress
 
-Status for the local prototype as of 2026-12-17:
+Status for the local prototype as of 2026-12-18:
 
 | Roadmap item | Status |
 |---|---|
@@ -62,7 +62,7 @@ Status for the local prototype as of 2026-12-17:
 | Safe source ingestion and tenant-scoped retrieval | Public website ingestion, full-text retrieval, and manual source refresh are implemented locally. Embedding-based retrieval and scheduled freshness checks remain future work. |
 | Dashboard and public widget | Local dashboard and origin-scoped widget are implemented. Production identity configuration is still required before hosted use. |
 | Human handoff | Opt-in widget request, manager view, and delivery records are implemented locally. Apply the handoff migration and configure Resend plus an organization support email to enable delivery. |
-| Connector framework and Nestuge read-only sync | Not started. |
-| Evaluation and hosted pilot readiness | Not complete; the evaluation set, Azure setup, and security review remain pending. |
+| Connector framework and Nestuge read-only sync | Reusable contracts, registry, capability checks, and public-content validation are in place. Nestuge API adapter, connection setup, persistence, and sync remain pending until scoped API access is available. |
+| Evaluation and hosted pilot readiness | A 100-case manual suite is drafted and its JSONL structure is validated. Running and reviewing answers against current approved evidence, Azure setup, and security review remain pending. |
 
-The next setup work is to register the Entra SPA and API, add their values to the local environment files, and link the existing workspace membership to the signed-in user's validated `sub`. Do not move to Azure hosting until those steps and the remaining security review are complete.
+Next, run the 100 cases against an isolated test assistant and record answer/citation results. Nestuge's read-only API adapter and tenant-scoped connection/sync persistence await scoped credentials and API access. Entra registration and live email delivery are deferred until the required accounts and settings are available. Do not move to Azure hosting until those steps and the remaining security review are complete.
