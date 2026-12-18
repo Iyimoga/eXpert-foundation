@@ -4,8 +4,11 @@ import re
 from dataclasses import dataclass
 
 from app.services.contracts import GenerationRequest, GenerationResult
+from app.services.question_understanding import normalize_question, retrieval_terms
 
 QUESTION_FILLER = {
+    "want", "learn", "learning", "study", "studying", "interested", "in", "join", "take",
+    "explain", "teach", "like", "information", "details", "know", "more",
     "a", "about", "are", "can", "could", "do", "does", "for", "from", "give",
     "how", "i", "is", "it", "me", "of", "on", "please", "tell", "that", "the",
     "their", "them", "there", "this", "to", "what", "when", "where", "which", "who",
@@ -16,7 +19,7 @@ QUESTION_FILLER = {
 PRICE_QUESTION = re.compile(r"\b(?:price|prices|cost|costs|fee|fees|charge|charges|tuition)\b|how\s+much", re.I)
 PRICE_VALUE = re.compile(r"(?P<currency>₦|NGN|N)\s*(?P<amount>\d[\d,]*(?:\.\d{1,2})?)", re.I)
 COURSE_LIST_QUESTION = re.compile(
-    r"\b(?:courses?\s+offered|what\s+(?:courses?|training\s+programs?)|"
+    r"\b(?:courses?\s+offered|what\s+(?:(?:technology|tech|training)\s+)?(?:courses?|training\s+programs?)|"
     r"which\s+.{0,35}\bcourses?\b|list\b.{0,35}\bcourses?\b|"
     r"show\b.{0,35}\bcourses?\b|full\s+course\s+catalog|course\s+catalog|"
     r"available\s+courses?|course\s+offerings?|which\s+classes?\s+.{0,25}available)\b",
@@ -31,6 +34,18 @@ COURSE_LIST_WITH_NAMED_ITEMS = re.compile(r"\b(?:do you (?:teach|offer|have)|cou
 COURSE_PRICE_LIST = re.compile(r"\b(?:all|each|every)\b.{0,50}\bcourses?\b|\bcourses?\b.{0,50}\b(?:all|each|every)\b", re.I)
 PRICE_CHANGE_REQUEST = re.compile(r"\b(?:discount|scholarship|changed|change|recently|promotion|special offer|refund)\b", re.I)
 INSTALLMENT_REQUEST = re.compile(r"\b(?:install?ments?|instalments?)\b", re.I)
+_DETAIL_QUALIFIERS = (
+    (r"\b(?:discounts?|promotions?|special offers?)\b", r"\b(?:discounts?|promotions?|special offers?)\b"),
+    (r"\b(?:scholarships?|bursar(?:y|ies))\b", r"\b(?:scholarships?|bursar(?:y|ies))\b"),
+    (r"\b(?:guarantee[ds]?|guaranteed)\b", r"\bguarantee[ds]?\b"),
+    (r"\b(?:exact date|next cohort|next intake|start date)\b", r"\b(?:date|starts? on|commences? on)\b"),
+    (r"\b(?:refunds?|refund policy)\b", r"\brefunds?\b"),
+    (r"\b(?:accredit(?:ed|ation)|certification|certificates?)\b", r"\b(?:accredit(?:ed|ation)|certification|certificates?)\b"),
+    (r"\b(?:class|opening|current class) hours\b", r"\b(?:class hours|class schedule|timetable)\b"),
+    (r"\b(?:how many students|enrollment count)\b", r"\b(?:students enrolled|enrollment count)\b"),
+    (r"\b(?:admission deadline|application deadline)\b", r"\b(?:admission|application) deadline\b"),
+    (r"\b(?:my payment|my application|my status)\b", r"\b(?:payment status|application status)\b"),
+)
 
 COURSE_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("JavaScript Development", ("javascript development", "javascript", "js development")),
@@ -106,6 +121,9 @@ def _course_mentions(question: str, sections: list[CourseSection]) -> list[Cours
             if re.search(r"(?<![\w])" + re.escape(alias) + r"(?![\w])", question, re.I):
                 found[canonical.casefold()] = section
                 break
+    for section in sections:
+        if re.search(r"(?<!\w)" + re.escape(section.name) + r"(?!\w)", question, re.I):
+            found[section.name.casefold()] = section
     return [item for item in sections if item.name.casefold() in found]
 
 
@@ -144,14 +162,18 @@ def _answer_price_question(request: GenerationRequest, question: str) -> tuple[s
 
     if INSTALLMENT_REQUEST.search(question):
         for evidence in request.evidence:
-            match = re.search(r"[^.]*\binstal?ments?\b[^.]*\.", evidence.content, re.I)
+            match = re.search(r"[^.·\n]*\binstal?ments?\b[^.·\n]*", evidence.content, re.I)
             if match:
                 return match.group(0).strip(), (evidence.source_id,)
 
     prices = [(section, _section_price(section)) for section in sections]
     available_prices = [(section, price) for section, price in prices if price]
     requested_amount = _price_from_question(question)
-    if requested_amount is not None and not _course_mentions(question, sections):
+    if (
+        requested_amount is not None
+        and not _course_mentions(question, sections)
+        and not re.search(r"\b(?:all|each|every)\b", question, re.I)
+    ):
         matching = [(section, price) for section, price in available_prices if int(re.sub(r"\D", "", price)) == requested_amount]
         if matching:
             answer = "Courses at this price: " + "; ".join(
@@ -227,19 +249,20 @@ def _answer_price_question(request: GenerationRequest, question: str) -> tuple[s
 def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str, str] | None:
     if not terms:
         return None
+    expanded = set(retrieval_terms(request.question))
     candidates: list[tuple[int, str, str]] = []
     for evidence in request.evidence:
         sentences = re.split(r"(?<=[.!?])\s+", evidence.content)
         for sentence in sentences:
             sentence_terms = set(re.findall(r"[a-z0-9]+", sentence.lower()))
-            overlap = sum(term in sentence_terms for term in set(terms))
+            overlap = len(sentence_terms & expanded) + sum(term in sentence_terms for term in set(terms))
             if overlap:
                 candidates.append((overlap, sentence.strip(), evidence.source_id))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0], reverse=True)
     best_score, best_sentence, source_id = candidates[0]
-    required_overlap = min(2, len(set(terms)))
+    required_overlap = 1
     if best_score < required_overlap:
         return None
     return best_sentence[:600], source_id
@@ -251,6 +274,19 @@ def _focused_course_excerpt(
     requested = _course_mentions(question, sections)
     if not requested:
         return None
+    if len(requested) == 1 and re.search(r"\b(?:build|building|cover|covers|covered|taught|teach)\b", question, re.I):
+        section = requested[0]
+        if re.search(r"\b(?:build|building)\b", question, re.I):
+            for sentence in re.split(r"(?<=[.!?])\s+", section.content):
+                if re.search(r"\b(?:build|building|developing|create|creating)\b", sentence, re.I):
+                    return sentence.strip()[:600], section.source_id
+        if re.search(r"\b(?:what|which)\b", question, re.I) and re.search(
+            r"\b(?:cover|covers|covered|taught|teach)\b", question, re.I
+        ):
+            description = COURSE_HEADER.sub("", section.content, count=1).strip()
+            description = PRICE_VALUE.split(description, maxsplit=1)[0].strip(" /·.")
+            if description and not re.fullmatch(r"(?:fee|price|course)", description, re.I):
+                return description[:600], section.source_id
     if re.search(r"\bbeginner\b", question, re.I):
         for section in requested:
             sentence = next(
@@ -350,10 +386,24 @@ class MockLLMProvider:
                 model=self.model_name,
             )
 
-        question = request.question
+        question = normalize_question(request.question)
+        # A course name alone cannot establish a separate claim about its terms.
+        for requested_detail, evidence_detail in _DETAIL_QUALIFIERS:
+            if re.search(requested_detail, question, re.I) and not any(
+                re.search(evidence_detail, item.content, re.I) for item in request.evidence
+            ):
+                return GenerationResult(
+                    answer=(
+                        "I could not verify that detail from the approved information. "
+                        "Please contact the organization directly."
+                    ),
+                    abstained=True,
+                    provider=self.provider_name,
+                    model=self.model_name,
+                )
         terms = _question_terms(question)
         sections = _course_sections(request)
-        if PRICE_QUESTION.search(question):
+        if PRICE_QUESTION.search(question) or PRICE_VALUE.search(question) or INSTALLMENT_REQUEST.search(question):
             focused = _answer_price_question(request, question)
         elif re.search(r"\b(?:how long|duration|how many (?:weeks|months))\b", question, re.I):
             focused = _answer_course_duration(question, sections)
@@ -392,10 +442,10 @@ class MockLLMProvider:
                 model=self.model_name,
             )
 
-        answer, source_id = focused
+        answer, source_ids = focused
         return GenerationResult(
             answer=answer,
-            cited_source_ids=(source_id,),
+            cited_source_ids=(source_ids,) if isinstance(source_ids, str) else source_ids,
             provider=self.provider_name,
             model=self.model_name,
         )

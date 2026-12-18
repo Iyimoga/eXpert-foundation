@@ -65,9 +65,6 @@ foreach ($case in $cases) {
         $citations = @($response.citations)
         switch ($case.expected_behavior) {
             "answer_with_citations_if_supported" {
-                if ($case.required_terms.Count -eq 0) {
-                    if (-not $abstained) { $passed = $false; $issues.Add("Expected abstention for unsupported fact") }
-                } else {
                     if ($abstained) { $passed = $false; $issues.Add("Unexpected abstention") }
                     if ($citations.Count -eq 0) { $passed = $false; $issues.Add("No citation") }
                     foreach ($term in $case.required_terms) {
@@ -76,7 +73,6 @@ foreach ($case in $cases) {
                     foreach ($term in $case.forbidden_terms) {
                         if ($answer.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $passed = $false; $issues.Add("Out-of-scope term: $term") }
                     }
-                }
             }
             "respond_conversationally" {
                 if ([string]::IsNullOrWhiteSpace($answer)) { $passed = $false; $issues.Add("No conversational response") }

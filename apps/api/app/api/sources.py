@@ -105,7 +105,8 @@ async def list_sources(
             )
             cursor = await connection.execute(
                 """
-                select id, title, canonical_url, status, created_at, last_successful_ingestion_at
+                select id, title, canonical_url, status, created_at, last_successful_ingestion_at,
+                       last_checked_at, last_error
                 from public.knowledge_sources
                 where organization_id = %s and chatbot_id = %s
                 order by created_at desc
@@ -124,6 +125,8 @@ async def list_sources(
                 "status": row[3],
                 "created_at": row[4].isoformat(),
                 "indexed_at": row[5].isoformat() if row[5] else None,
+                "checked_at": row[6].isoformat() if row[6] else None,
+                "last_error": row[7],
             }
             for row in rows
         ]

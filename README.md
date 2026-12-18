@@ -28,31 +28,43 @@ Do not deploy until subscription free grants, resource region, and expected char
 
 ## Local development
 
-Prerequisites: Git, Python 3.12+, Node.js LTS with npm, and Docker Desktop for the local PostgreSQL/pgvector service. Azure CLI/Bicep are needed only when preparing a deployment.
+Install Node.js with npm and Docker Desktop. Start Docker Desktop before opening eXpert. The startup script manages a project-local Python 3.12 environment automatically. The first run needs internet access to download Python and dependencies.
+
+Open two PowerShell windows. In window 1 run
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
-scripts\prepare_local.ps1
+Set-Location C:\Users\HomePC\Desktop\eXpert
+.\scripts\start_api.ps1
 ```
 
-For later sessions, open PowerShell in the project root, activate `.venv`, and run `scripts\prepare_local.ps1` before starting the API and dashboard. It starts PostgreSQL if needed, waits for it to accept connections, and applies pending migrations. If Docker Desktop is not running, start it first. This avoids connection-refused errors from running the migration script before the database is online.
-
-If activation or Python fails because the old environment points to a Python installation that has moved, recreate the environment once (this keeps the old folder as a backup):
+Keep it open. The script prepares Python, starts PostgreSQL, applies migrations and starts the API. In window 2 run
 
 ```powershell
-deactivate
-Rename-Item .venv .venv-stale
-py -3.12 -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
-scripts\prepare_local.ps1
+Set-Location C:\Users\HomePC\Desktop\eXpert
+.\scripts\start_dashboard.ps1
 ```
 
-If `py -3.12` is unavailable, install Python 3.12 and select **Add Python to PATH**, then use `python -m venv .venv` in place of that line.
+Open http://localhost:3000. Stop either server with Ctrl+C. Use the same commands for subsequent starts. Python activation is unnecessary. If the environment breaks, the startup script backs it up and recreates it from the project-local Python installation.
 
 The local database uses pgvector and a restricted `expert_app` role. `.env.example` includes local-only database credentials and a development identity for trying workspace creation. `DEV_AUTH_SUBJECT` is rejected unless `APP_ENV=development`; never set it in Azure or production.
+
+### Local source freshness checks
+
+With the API running, check which sources are due without changing them.
+
+```powershell
+.\scripts\check_source_freshness.ps1 -DryRun
+```
+
+Run a single refresh check with `.\scripts\check_source_freshness.ps1` or keep checking every hour with the following command.
+
+```powershell
+.\scripts\check_source_freshness.ps1 -Watch
+```
+
+By default, ready website sources are refreshed after 24 hours since their last check or successful indexing. Use `-MaximumAgeHours` and `-IntervalMinutes` to change the timing. A recorded failed refresh is retried when the maximum age elapses. Use Ctrl+C to stop watching. This local watcher must remain running and the API must be available. Use `-Force` for an explicit refresh of ready sources.
+
+Run `.\scripts\test_source_freshness.ps1` to check the freshness rules locally.
 
 ### Dashboard sign-in
 
@@ -82,18 +94,7 @@ python scripts/setup_local_database.py
 
 The source workflow accepts an administrator-approved public HTTPS page, then indexes that page and up to nine linked pages on the same hostname, prioritizing course and program links. It stores extracted text in tenant-scoped PostgreSQL chunks and uses PostgreSQL full-text search without paid embeddings. It rejects private/local destinations, rechecks DNS at connection time, limits redirects, page count, crawl time, and page size.
 
-In terminal 1, start the API from the project root:
-
-```powershell
-uvicorn app.main:app --reload --app-dir apps/api
-```
-
-In terminal 2, start the dashboard:
-
-```powershell
-Set-Location C:\Users\HomePC\Desktop\eXpert\apps\dashboard
-npm run dev
-```
+Use the two startup commands above to run the API and dashboard.
 
 Open `http://localhost:3000`, choose **Create an assistant**, enter the organization and assistant names, then save. The API writes the organization, owner membership, and private draft assistant in one database transaction. This local development identity is not real sign-in; Entra External ID sign-in is required before hosted use.
 

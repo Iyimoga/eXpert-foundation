@@ -25,3 +25,57 @@ async def test_short_course_queries_return_matching_details(question: str) -> No
     assert "₦200,000" in result.answer
     assert "Graphic Design" not in result.answer
     assert result.cited_source_ids == ("catalog",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("What will Python set me back?", "₦200,000"),
+        ("What is the cost of Python?", "₦200,000"),
+        ("How long does Python take?", "three months"),
+        ("I want to learn building websites", "Web Development"),
+        ("Where are you based?", "Lagos"),
+    ],
+)
+async def test_common_paraphrases(question: str, expected: str) -> None:
+    evidence = [
+        Evidence(
+            source_id="catalog",
+            chunk_id="catalog-1",
+            title="Courses and location",
+            content=(
+                "Three months Python Programming Learn Python fundamentals. Fee ₦200,000. "
+                "Four months Web Development Learn to create websites. Fee ₦250,000. "
+                "Our address is in Lagos."
+            ),
+        )
+    ]
+    result = await MockLLMProvider().generate(GenerationRequest(question, evidence))
+    assert not result.abstained
+    assert expected in result.answer
+    assert result.cited_source_ids == ("catalog",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Do you offer a scholarship for Python?",
+        "Is there a discount for Python?",
+        "Is employment guaranteed after Python?",
+        "What is the start date for the next cohort?",
+    ],
+)
+async def test_course_details_require_specific_evidence(question: str) -> None:
+    evidence = [
+        Evidence(
+            source_id="catalog",
+            chunk_id="catalog-1",
+            title="Course catalog",
+            content="Three months Python Programming Learn Python fundamentals. Fee ₦200,000.",
+        )
+    ]
+    result = await MockLLMProvider().generate(GenerationRequest(question, evidence))
+    assert result.abstained
+    assert not result.cited_source_ids
