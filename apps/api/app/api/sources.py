@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import aiohttp
@@ -37,6 +38,7 @@ async def _set_user(connection, subject: str) -> None:
 
 def _build_chunk_rows(pages) -> list[tuple[int, str, str, str]]:
     indexed_chunks: list[tuple[int, str, str, str]] = []
+    seen_links = set()
     for page in pages:
         for text in chunk_text(page.text):
             indexed_chunks.append((
@@ -44,6 +46,30 @@ def _build_chunk_rows(pages) -> list[tuple[int, str, str, str]]:
                 text,
                 hashlib.sha256(text.encode("utf-8")).hexdigest(),
                 json.dumps({"canonical_url": page.url, "title": page.title}),
+            ))
+        # Preserve useful navigation links even when the page text omits its menu.
+        # These records describe the link listing only, not the destination's contents.
+        for url, label in page.links:
+            parsed = urlsplit(url)
+            if (
+                parsed.scheme != "https" or not parsed.hostname or not label
+                or not (
+                    any(term in label.casefold() for term in (
+                        "portal", "apply online", "application", "undergraduate program",
+                        "postgraduate program",
+                    ))
+                    or len(label.split()) >= 5
+                )
+                or (url, label) in seen_links
+            ):
+                continue
+            seen_links.add((url, label))
+            text = f"Link listed on {page.title}: {label}. Destination: {url}"
+            indexed_chunks.append((
+                len(indexed_chunks),
+                text,
+                hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                json.dumps({"canonical_url": url, "title": label}),
             ))
     return indexed_chunks
 

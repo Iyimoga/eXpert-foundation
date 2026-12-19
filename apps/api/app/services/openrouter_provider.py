@@ -68,7 +68,7 @@ class OpenRouterProvider:
     def _user_message(request: GenerationRequest) -> str:
         evidence = [
             {
-                "source_id": item.source_id,
+                "source_id": item.reference_id,
                 "title": item.title,
                 "url": item.url,
                 "content": item.content,

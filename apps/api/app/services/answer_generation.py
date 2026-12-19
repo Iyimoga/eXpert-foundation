@@ -42,7 +42,7 @@ class EvidenceBackedAnswerGenerator:
         result = await self.provider.generate(
             GenerationRequest(question=request.query, evidence=evidence, language=request.language)
         )
-        retrieved_source_ids = {item.source_id for item in evidence}
+        retrieved_source_ids = {item.reference_id for item in evidence}
         if not set(result.cited_source_ids).issubset(retrieved_source_ids):
             return GenerationResult(
                 answer=(

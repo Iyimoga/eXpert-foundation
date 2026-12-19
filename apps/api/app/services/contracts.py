@@ -13,6 +13,11 @@ class Evidence:
     content: str
     url: str | None = None
     score: float = 0.0
+    citation_id: str | None = None
+
+    @property
+    def reference_id(self) -> str:
+        return self.citation_id or self.source_id
 
 
 @dataclass(frozen=True)

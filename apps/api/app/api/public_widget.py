@@ -219,9 +219,9 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
 
     cited_ids = set(result.cited_source_ids)
     citations_by_id = {
-        item.source_id: {"title": item.title, "url": item.url}
+        item.reference_id: {"title": item.title, "url": item.url}
         for item in evidence
-        if item.source_id in cited_ids
+        if item.reference_id in cited_ids
     }
     return _json_response(
         {

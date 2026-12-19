@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 import re
+from uuid import NAMESPACE_URL, uuid5
 
 from app.services.contracts import Evidence, RetrievalRequest
 from app.services.question_understanding import retrieval_terms
@@ -69,6 +70,7 @@ class PostgresFullTextRetriever:
                 content=row[3],
                 url=row[4],
                 score=float(row[5]),
+                citation_id=str(uuid5(NAMESPACE_URL, f"{row[0]}:{row[4]}")) if row[4] else None,
             )
             for row in rows
         ]

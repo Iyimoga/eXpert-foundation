@@ -96,7 +96,7 @@ def _course_sections(request: GenerationRequest) -> list[CourseSection]:
                 name=name,
                 duration=duration,
                 content=evidence.content[start:end].strip(),
-                source_id=evidence.source_id,
+                source_id=evidence.reference_id,
             )
             key = name.casefold()
             previous = sections.get(key)
@@ -164,7 +164,7 @@ def _answer_price_question(request: GenerationRequest, question: str) -> tuple[s
         for evidence in request.evidence:
             match = re.search(r"[^.·\n]*\binstal?ments?\b[^.·\n]*", evidence.content, re.I)
             if match:
-                return match.group(0).strip(), (evidence.source_id,)
+                return match.group(0).strip(), (evidence.reference_id,)
 
     prices = [(section, _section_price(section)) for section in sections]
     available_prices = [(section, price) for section, price in prices if price]
@@ -257,7 +257,7 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
             sentence_terms = set(re.findall(r"[a-z0-9]+", sentence.lower()))
             overlap = len(sentence_terms & expanded) + sum(term in sentence_terms for term in set(terms))
             if overlap:
-                candidates.append((overlap, sentence.strip(), evidence.source_id))
+                candidates.append((overlap, sentence.strip(), evidence.reference_id))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0], reverse=True)
