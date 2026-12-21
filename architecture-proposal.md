@@ -85,13 +85,13 @@ Each connector declares supported capabilities and permissions. Unsupported capa
 - Add a dashboard inbox/assignment workflow, richer email templates, additional channels, or a mobile SDK according to pilot feedback.
 - WhatsApp Business remains optional and is not required for the product or the current scope.
 
-## Azure hosting and development cost decision
+## Render and Supabase development hosting
 
-Azure is the deployment target. The baseline uses Azure Container Apps Consumption for FastAPI, Azure Static Web Apps Free for the static Next.js dashboard, Azure Database for PostgreSQL Flexible Server where its free offer is available, and Microsoft Entra External ID for OAuth 2.0 / OIDC. PostgreSQL free-tier selection remains a portal step so eligibility, region, and the actual offer can be checked before creating the server. Bicep provisions application hosting resources, not a potentially billable database.
+Render hosts the FastAPI service. The dashboard can use a Render static site if its Next.js build supports static export, or a web service if server rendering is required. Supabase provides managed PostgreSQL. The development API is deployed at https://expert-api-flyb.onrender.com. The Supabase project is in West EU (Ireland); its application schema is pending. Microsoft Entra External ID remains the planned identity provider.
 
-This is a low-cost development path, not a promise of zero cost or production readiness. Azure's free account credit is time-limited; Container Apps has usage grants; PostgreSQL availability and free tier depend on subscription and region. Log Analytics ingestion, OpenAI requests, and email delivery can be billed separately. Keep mock AI enabled for ordinary development, set budget alerts, and inspect the deployment what-if and pricing before provisioning. The API scales to zero and may have a cold start. If Next.js server rendering or server routes are added, reassess dashboard hosting and cost.
+This is a development path with free plan limits. Render free instances can sleep after inactivity and share monthly usage allowances. Supabase Free has storage limits and may pause inactive projects. Check current platform pricing before adding paid services. Live AI and email delivery can incur separate charges. Keep mock AI enabled for ordinary development.
 
-The Entra JWT helper, database schema, and infrastructure are scaffolding. Tenant authentication, repository-level RLS context, and dashboard sign-in still need implementation before any pilot.
+The Azure infrastructure files remain in the repository as historical deployment scaffolding. The existing database migrations require a compatibility review for Supabase. Hosted identity, database integration and pilot readiness remain pending.
 
 ## Cost and performance principles
 

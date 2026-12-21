@@ -10,15 +10,17 @@ The assistant retrieves approved evidence before answering, shows citations, and
 
 | Component | Platform | Responsibility |
 |---|---|---|
-| Dashboard | Azure Static Web Apps Free | Host the current static Next.js export; move to a container host if server rendering is introduced. |
-| API | Azure Container Apps Consumption | Run FastAPI with mock AI by default and scale to zero; cold starts are expected. |
-| Database | Azure Database for PostgreSQL Flexible Server Free tier, when eligible | Managed PostgreSQL with pgvector and RLS; explicitly select the offer in the portal and verify account/region eligibility. |
+| Dashboard | Render Static Site if the Next.js app can be exported; otherwise Render Web Service | Host the dashboard on the free plan where available. Confirm the build output before choosing the service type. |
+| API | Render Free Web Service | Run FastAPI with mock AI by default. Free instances sleep after inactivity and take time to wake. |
+| Database | Supabase Free PostgreSQL | Host application data in the eXpert Development DB project. Confirm compatibility with the existing PostgreSQL schema before initialization. |
 | Identity | Microsoft Entra External ID | OAuth 2.0 / OIDC access tokens; API validates tokens and separately resolves organization membership. |
 | Development AI | Deterministic mock | Keeps routine development and evaluation free; use a live provider only for intentional quality checks. |
 | Live AI | Direct OpenAI API through provider adapter | Optional and disabled by default; OpenAI billing is separate from Azure. |
 | Handoff email | HTTPS email API adapter | Optional and disabled by default; configure a provider and budget before enabling. |
 
-Azure is the deployment target. Keep mock AI as the default and confirm Azure's actual free grants, PostgreSQL eligibility, region availability, and billing alerts before deploying. This is a development baseline, not a production readiness claim. PostgreSQL free-tier selection is a separate portal step.
+Render and Supabase are the development hosting targets. The Render API is deployed at https://expert-api-flyb.onrender.com and the Supabase development project is healthy in West EU (Ireland). The API health and readiness pages were reported OK. Application tables have not yet been initialized.
+
+Keep mock AI as the default. Check free usage limits and billing before adding services. Render free web services can sleep and share monthly instance hours. Supabase free projects have storage limits and may pause when inactive. Live AI and email providers can incur separate costs. This arrangement is for development and staging.
 
 ## Scope
 
@@ -29,7 +31,7 @@ It excludes private student data, student-specific inquiries, medical advice, ad
 ## Completion path
 
 1. Implement and verify local request contracts, deterministic mock AI, and configuration defaults.
-2. Create an eligible Azure PostgreSQL development server, enable pgvector, apply the Azure migrations, and verify RLS and data ownership.
+2. Create the Supabase development database and establish a compatible application schema. The existing Azure migrations remain pending review for platform compatibility. Confirm tables and application data ownership before hosted use.
 3. Configure Entra External ID sign-in, organization membership roles, and API-side authorization before any tenant data endpoint.
 4. Build safe source ingestion, chunking, embeddings, tenant-scoped retrieval, and freshness tracking.
 5. Add an authenticated dashboard and a public chat endpoint only after secure assistant lookup, origin checks, quotas, evidence thresholds, citation validation, and abstention exist.
@@ -57,12 +59,14 @@ Status for the local prototype as of 2026-12-17:
 | Roadmap item | Status |
 |---|---|
 | Local contracts, mock AI, and configuration defaults | Complete for the local prototype. |
-| Azure PostgreSQL development server and RLS verification | Local PostgreSQL is in use; Azure provisioning and hosted RLS verification remain pending. |
+| Hosted PostgreSQL | Supabase Free project created and healthy. Application migrations and hosted verification remain pending. Local PostgreSQL remains available. |
+| Render API | Free web service deployed; health and readiness reported OK. Full application operation remains unverified. |
+| Render dashboard | Deployment pending. |
 | Entra sign-in and organization membership | API token validation and route guards exist. Dashboard MSAL sign-in is implemented; tenant app registration, configuration values, and linking existing development membership remain pending. |
 | Safe source ingestion and tenant-scoped retrieval | Public website ingestion, full-text retrieval, and manual source refresh are implemented locally. Embedding-based retrieval and scheduled freshness checks remain future work. |
 | Dashboard and public widget | Local dashboard and origin-scoped widget are implemented. Production identity configuration is still required before hosted use. |
 | Human handoff | Not implemented. A disabled email adapter exists; an opt-in request flow and handoff records are still needed. |
 | Connector framework and Nestuge read-only sync | Not started. |
-| Evaluation and hosted pilot readiness | Not complete; the evaluation set, Azure setup, and security review remain pending. |
+| Evaluation and hosted pilot readiness | Not complete; hosted application verification, evaluation and security review remain pending. |
 
-The next work is to register the Entra SPA and API, add their values to the local environment files, and link the existing workspace membership to the signed-in user's validated `sub`. Do not move to Azure hosting until those steps and the remaining security review are complete.
+The next work is to prepare the application schema for Supabase, then confirm the Render API can use it. Dashboard hosting and the existing identity integration remain separate work. Complete the remaining review before a public pilot.
