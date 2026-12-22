@@ -117,6 +117,11 @@ def answer_named_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]]
             names.setdefault(key, (name, item.reference_id))
     if len(names) < 2:
         return None
+    # Page headings sometimes abbreviate a name also given in full in the prose.
+    names = {
+        key: value for key, value in names.items()
+        if not any(other.startswith(key + " ") for other in names if other != key)
+    }
     return (
         "The following are listed in the available information:\n" +
         "\n".join(f"• {name}" for name, _ in names.values()),

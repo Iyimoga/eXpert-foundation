@@ -127,7 +127,9 @@ def _course_sections(request: GenerationRequest) -> list[CourseSection]:
                 r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+"
                 r"(?:weeks?|months?|years?)\b", body, re.I,
             )
-            if not title.strip() or not duration or len(title) > 100:
+            if (not title.strip() or not duration or len(title) > 100
+                or len(title.split()) > 6 or re.search(r"[—.!?]|\b(?:courses|skills|catalog|offered|training)\b", title, re.I)
+                or not re.search(r"\b(?:duration|lasts|weeks?|months?|years?)\b", body.split("\n")[0], re.I)):
                 continue
             name = title.strip()
             sections.setdefault(name.casefold(), CourseSection(
