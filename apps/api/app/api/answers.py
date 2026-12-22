@@ -1,6 +1,5 @@
 """Authenticated answer testing endpoint for a workspace assistant."""
 
-import re
 from collections.abc import Sequence
 from uuid import UUID
 
@@ -24,16 +23,8 @@ router = APIRouter(tags=["answers"])
 
 
 def _answer_retrieval_limit(question: str) -> int:
-    """Retrieve more approved page chunks for course catalog questions."""
-    if re.search(
-        r"\b(course|courses|training|program|programs|tuition|fee|fees|price|prices|"
-        r"python|web development|website development|web dev|java|javascript|"
-        r"data science|machine learning|artificial intelligence|graphic design|c\+\+)\b",
-        question,
-        re.I,
-    ):
-        return 20
-    return 5
+    """Use a common retrieval budget across subject areas."""
+    return 8
 
 
 class AnswerQuestion(BaseModel):

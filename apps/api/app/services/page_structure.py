@@ -35,58 +35,70 @@ def _words(text: str) -> set[str]:
             word[:-1] if word.endswith("s") and len(word) > 3 else word for word in words}
 
 
-def _list_target(question: str) -> str | None:
+def list_target(question: str) -> str | None:
+    if re.search(r"\b(?:how much|price|prices|cost|costs|fees?|tuition|duration|how long)\b", question, re.I):
+        return None
     target = re.search(r"\b(?:list|names?)\s+(?:of\s+)?(?:the\s+)?(\w+)", question, re.I)
     if not target:
         target = re.search(r"\b(\w+)\s+(?:offered|available|are offered|are available)\b", question, re.I)
+    if not target:
+        target = re.search(r"\b(?:what|which)\s+([\w-]+s)\b", question, re.I)
     return target.group(1) if target else None
+
+
+def list_page_score(target: str, title: str, contents: list[str]) -> tuple[int, int, int]:
+    """Rank pages by evidence of the requested list, using all retrieved fragments."""
+    wanted = _words(target)
+    title_match = int(bool(wanted & _words(title)))
+    headings = sum(
+        bool(wanted & _words(line[3:]))
+        for content in contents for line in content.splitlines() if line.startswith("## ")
+    )
+    names = sum(len(re.findall(r"\b(?:weeks?|months?|years?)\s+[A-Z][\w+#/-]*", content))
+                for content in contents) if "course" in wanted else 0
+    return title_match, min(headings, 5), min(names, 20)
 
 
 def answer_structured_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
     """Extract a list under the heading requested by the visitor."""
-    target = _list_target(request.question)
+    target = list_target(request.question)
     if not target:
         return None
     wanted = _words(target)
-    candidates = []
+    groups: dict[tuple[str, str], list[str]] = {}
     for item in request.evidence:
         heading = item.title
-        entries: list[str] = []
-
-        def collect() -> None:
-            heading_words = set(re.findall(r"[a-z0-9]+", heading.casefold()))
-            plural_heading = any(word.endswith("s") and _words(word) & wanted for word in heading_words)
-            if len(entries) >= 2 and (plural_heading or heading.casefold().strip() == target.casefold()):
-                candidates.append((len(wanted & _words(heading)), list(entries), item.reference_id))
-
         for line in item.content.splitlines():
             line = line.strip()
             if line.startswith("## "):
-                collect()
                 heading = line[3:]
-                entries = []
             elif line.startswith("• "):
-                entries.append(line[2:].strip())
-            elif entries:
-                collect()
-                entries = []
-        collect()
+                heading_words = set(re.findall(r"[a-z0-9]+", heading.casefold()))
+                plural_heading = any(word.endswith("s") and _words(word) & wanted for word in heading_words)
+                if plural_heading or heading.casefold().strip() == target.casefold():
+                    entries = groups.setdefault((item.reference_id, heading.casefold()), [])
+                    entry = line[2:].strip()
+                    if entry and entry not in entries:
+                        entries.append(entry)
+    candidates = [(entries, source) for (source, _), entries in groups.items() if len(entries) >= 2]
     if not candidates:
         return None
-    _, entries, source = max(candidates, key=lambda candidate: (candidate[0], len(candidate[1])))
+    entries, source = max(candidates, key=lambda candidate: len(candidate[0]))
     return "The listed items are:\n" + "\n".join(f"• {entry}" for entry in entries), (source,)
 
 
 def answer_named_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
     """Find repeated named entities in prose when the page has no bullet list."""
-    target = _list_target(request.question)
+    target = list_target(request.question)
     if not target:
         return None
     singular = next(iter(_words(target)))
     if singular in {"faculty", "department", "college", "school", "division", "campus"}:
         pattern = re.compile(
             rf"\b(?i:{re.escape(singular)})\s+(?:of\s+)?"
-            r"[A-Z][\w/-]*(?:\s+(?:(?:and|of|&)\s+)?[A-Z][\w/-]*)*"
+            r"(?!(?:Faculty|Department|College|School|Division|Campus)\b)"
+            r"[A-Z][\w/-]*(?:\s+(?:(?:and|of|&)\s+)?"
+            r"(?!(?:Faculty|Department|College|School|Division|Campus|The|The Faculties)\b)[A-Z][\w/-]*)*"
             r"(?:\s+\([A-Z]{2,10}\))?"
         )
     else:
@@ -96,6 +108,7 @@ def answer_named_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]]
         for match in pattern.finditer(item.content):
             name = match.group().strip()
             key = re.sub(r"\s+\([A-Z]{2,10}\)$", "", name).casefold()
+            key = re.sub(rf"^{singular}\s+of\s+", f"{singular} ", key)
             names.setdefault(key, (name, item.reference_id))
     if len(names) < 2:
         return None
@@ -117,9 +130,41 @@ def answer_page_link(request: GenerationRequest) -> tuple[str, tuple[str, ...]] 
     for item in request.evidence:
         for line in item.content.splitlines():
             match = re.fullmatch(r"Link: (.+?) — (https://\S+)", line.strip())
+            if not match:
+                match = re.fullmatch(r"Link listed on .*?: (.+?)\. Destination: (https://\S+)", line.strip())
             if match and wanted.issubset(_words(match.group(1))):
                 matches.append((len(_words(match.group(1))), match.group(1), match.group(2), item.reference_id))
     if not matches:
         return None
     _, label, url, source = min(matches)
     return f"{label}: {url}", (source,)
+
+
+_PRICE_REQUEST = re.compile(r"\b(?:price|prices|cost|costs|fee|fees|tuition|charge|how much)\b", re.I)
+_AMOUNT = re.compile(
+    r"(?:[₦$£€₹]|\b(?:NGN|USD|GBP|EUR|GHS|KES|ZAR)\b)\s*\d[\d,]*(?:\.\d{1,2})?"
+    r"|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:NGN|USD|GBP|EUR|GHS|KES|ZAR)\b", re.I
+)
+
+
+def answer_record_price(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
+    """Read a price from the matching named section of a structured page."""
+    if not _PRICE_REQUEST.search(request.question):
+        return None
+    ignored = {"price", "prices", "cost", "costs", "fee", "fees", "tuition", "charge", "much", "pay"}
+    query_words = _words(" ".join(search_terms(request.question))) - ignored
+    matches = []
+    for item in request.evidence:
+        heading = ""
+        for line in item.content.splitlines():
+            line = line.strip()
+            if line.startswith("## "):
+                heading = line[3:].strip()
+                continue
+            words = _words(heading) - {"the", "of", "a"}
+            if words and words.issubset(query_words) and _AMOUNT.search(line):
+                matches.append((len(words), heading, line, item.reference_id))
+    if not matches:
+        return None
+    _, heading, line, source = max(matches, key=lambda match: match[0])
+    return f"{heading}: {line}", (source,)

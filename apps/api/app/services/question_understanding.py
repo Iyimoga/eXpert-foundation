@@ -7,6 +7,7 @@ _REPLACEMENTS = (
     (r"\b(?:what(?:'s| is) the (?:cost|price) of|what do you (?:charge|pay) for)\b", "price"),
     (r"\bwhat will (.{1,35}?) (?:cost|set me back)\b", r"\1 price"),
     (r"\bhow much (?:does|would|will|do)\b", "price"),
+    (r"\bhow much (?:is|are)\b", "price"),
     (r"\b(?:what(?:'s| is) the (?:fee|tuition) for|how much money (?:is|for))\b", "price"),
     (r"\bhow long (?:does|will|is|are)\b", "duration"),
     (r"\bhow (?:many|long) (?:weeks|months|years)\b", "duration"),

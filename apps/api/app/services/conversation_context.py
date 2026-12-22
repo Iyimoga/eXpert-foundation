@@ -4,6 +4,8 @@ import re
 
 from pydantic import BaseModel, Field
 
+from app.services.question_understanding import search_terms
+
 
 class ConversationTurn(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
@@ -20,7 +22,7 @@ _REFERENCE = re.compile(
     re.I,
 )
 _ITEM = re.compile(r"^\s*(?:[•*\-]|\d+[.)])\s+(.+?)\s*$", re.M)
-_PRONOUN = re.compile(r"\b(?:its|it|that one|this one)\b", re.I)
+_PRONOUN = re.compile(r"\b(?:this|that)\s+(?:course|program|product|service|item|option|one)\b|\b(?:its|it)\b", re.I)
 _CONTINUATION = re.compile(r"^\s*(?:and\b|what about\b|how about\b|also\b)", re.I)
 
 
@@ -39,7 +41,29 @@ def resolve_follow_up(
         if not item or len(item) > 160:
             return message, True
         return message[:reference.start()] + item + message[reference.end():], False
-    if turns and (_PRONOUN.search(message) or _CONTINUATION.search(message)):
+    pronoun = _PRONOUN.search(message)
+    if pronoun:
+        if not turns:
+            return message, True
+        last = turns[0]
+        items = list(dict.fromkeys(item.strip().rstrip(".") for item in _ITEM.findall(last.answer)))
+        if len(items) > 1:
+            return message, True
+        if items:
+            subject = items[0]
+        else:
+            topic = last.question.split(" (Previous topic: ", 1)[0]
+            ignored = {"price", "prices", "cost", "costs", "fee", "fees", "tuition", "much", "pay",
+                       "course", "courses", "program", "programs", "product", "products", "service",
+                       "services", "list", "offered", "available", "long", "duration"}
+            terms = [term for term in search_terms(topic) if term not in ignored]
+            if not terms or len(terms) > 5:
+                return message, True
+            subject = " ".join(terms)
+        if len(subject) > 160:
+            return message, True
+        return message[:pronoun.start()] + subject + message[pronoun.end():], False
+    if turns and _CONTINUATION.search(message):
         # Carry the original topic forward without growing the history each turn.
         for turn in turns:
             topic = turn.question.split(" (Previous topic: ", 1)[-1].rstrip(")")

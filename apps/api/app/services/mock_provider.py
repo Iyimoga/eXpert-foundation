@@ -5,7 +5,9 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
 from app.services.contracts import GenerationRequest, GenerationResult
-from app.services.page_structure import answer_named_list, answer_page_link, answer_structured_list
+from app.services.page_structure import (
+    answer_named_list, answer_page_link, answer_record_price, answer_structured_list,
+)
 from app.services.question_understanding import normalize_question, retrieval_terms, search_terms
 
 QUESTION_FILLER = {
@@ -123,9 +125,6 @@ def _course_sections(request: GenerationRequest) -> list[CourseSection]:
             (match.start(), " ".join(match.group("name").split()), " ".join(match.group("duration").split()))
             for match in header_matches
         ]
-        for match in re.finditer(r"\bC\+\+\s+Programming\b", evidence.content):
-            if not any(name.casefold() == "c++ programming" for _, name, _ in candidates):
-                candidates.append((match.start(), "C++ Programming", None))
         candidates.sort(key=lambda item: item[0])
 
         for index, (start, name, duration) in enumerate(candidates):
@@ -413,7 +412,7 @@ def _focused_course_excerpt(
 
 def _course_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
     sections = _course_sections(request)
-    if not sections:
+    if len(sections) < 2:
         return None
     requested = _course_mentions(request.question, sections)
     if re.search(r"\bprogramming\b", request.question, re.I) and not requested:
@@ -421,7 +420,7 @@ def _course_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | No
         requested = [section for section in sections if section.name.casefold() in programming_names]
     if not requested:
         requested = sections
-    answer = "The courses offered are:\n" + "\n".join(f"• {section.name}" for section in requested)
+    answer = "Courses listed in the available information include:\n" + "\n".join(f"• {section.name}" for section in requested)
     source_ids = tuple(dict.fromkeys(section.source_id for section in requested))
     return answer, source_ids
 
@@ -500,6 +499,16 @@ class MockLLMProvider:
                     abstained=True,
                     provider=self.provider_name,
                     model=self.model_name,
+                )
+        if not PRICE_CHANGE_REQUEST.search(question) and not re.search(
+            r"\b(?:compare|cheaper|more than|less than|versus|vs)\b", question, re.I
+        ):
+            record_price = answer_record_price(request)
+            if record_price:
+                answer, source_ids = record_price
+                return GenerationResult(
+                    answer=answer, cited_source_ids=source_ids,
+                    provider=self.provider_name, model=self.model_name,
                 )
         terms = _question_terms(question)
         sections = _course_sections(request)

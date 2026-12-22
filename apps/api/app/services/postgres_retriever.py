@@ -5,7 +5,8 @@ import re
 from uuid import NAMESPACE_URL, uuid5
 
 from app.services.contracts import Evidence, RetrievalRequest
-from app.services.question_understanding import retrieval_terms
+from app.services.page_structure import list_page_score, list_target
+from app.services.question_understanding import retrieval_terms, search_terms
 
 
 class PostgresFullTextRetriever:
@@ -14,14 +15,16 @@ class PostgresFullTextRetriever:
 
     async def retrieve(self, request: RetrievalRequest) -> Sequence[Evidence]:
         terms = retrieval_terms(request.query)
-        catalog_request = re.search(
-            r"\b(?:courses? offered|(?:what|which|list|short list of)\b.{0,35}\bcourses|"
-            r"courses? (?:can I|do you)|course catalog)\b",
-            request.query,
-            re.I,
-        )
-        if catalog_request:
-            terms = list(dict.fromkeys(terms + ["course", "courses", "training", "program", "programs"]))
+        target = list_target(request.query)
+        link_request = bool(re.search(r"\b(?:portal|link|website|url|page)\b", request.query, re.I))
+        if re.search(r"\b(?:price|prices|cost|costs|fee|fees|tuition|duration)\b", request.query, re.I):
+            target = None
+        if target:
+            terms = [term for term in terms if term not in {"list", "names", "offered", "available"}]
+            variants = {target.casefold(), target.casefold().rstrip("s")}
+            if target.casefold() == "faculty" or target.casefold() == "faculties":
+                variants.update({"faculty", "faculties"})
+            terms = list(dict.fromkeys(terms + sorted(variants)))
         if not terms:
             return []
         # Prefixes help retrieve candidates for inflections and minor spelling errors.
@@ -49,9 +52,45 @@ class PostgresFullTextRetriever:
             order by score desc, chunk.created_at desc
             limit %s
             """,
-            (query_terms, request.organization_id, request.chatbot_id, request.limit),
+            (query_terms, request.organization_id, request.chatbot_id,
+             max(request.limit, 100 if target else 40 if link_request else request.limit)),
         )
         rows = await cursor.fetchall()
+        if link_request and not target:
+            wanted = set(search_terms(request.query)) - {"link", "website", "url", "page", "access"}
+            rows = sorted(rows, key=lambda row: (
+                bool(wanted and wanted.issubset(set(search_terms(row[2])))),
+                row[3].startswith("Link listed on "), float(row[5]),
+            ), reverse=True)[:request.limit]
+        if target and rows:
+            # Retrieve the rest of the best matching page so lists do not depend on
+            # which individual fragment happened to rank first.
+            pages: dict[tuple, list] = {}
+            for row in rows:
+                pages.setdefault((row[0], row[4], row[2]), []).append(row)
+            page, fragments = max(
+                pages.items(),
+                key=lambda pair: (*list_page_score(target, pair[0][2], [r[3] for r in pair[1]]),
+                                  float(pair[1][0][5])),
+            )
+            source_id, url, title = page
+            score = list_page_score(target, title, [r[3] for r in fragments])
+            if url and any(score):
+                expanded = await self.connection.execute(
+                    """
+                    select source_id, id, coalesce(metadata->>'title', %s), content,
+                           coalesce(metadata->>'canonical_url', %s), 0.0
+                    from public.document_chunks
+                    where organization_id = %s and chatbot_id = %s and source_id = %s
+                      and coalesce(metadata->>'canonical_url', %s) = %s
+                    order by ordinal
+                    limit 100
+                    """,
+                    (title, url, request.organization_id, request.chatbot_id, source_id, url, url, url),
+                )
+                rows = await expanded.fetchall()
+            else:
+                rows = rows[:request.limit]
         return [
             Evidence(
                 source_id=str(row[0]),
