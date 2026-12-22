@@ -12,6 +12,8 @@ import aiohttp
 from aiohttp.abc import AbstractResolver
 from bs4 import BeautifulSoup
 
+from app.services.page_structure import structured_page_text
+
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_TEXT_CHARS = 120_000
 MAX_REDIRECTS = 4
@@ -128,8 +130,16 @@ async def _fetch_public_page(client: aiohttp.ClientSession, url: str) -> Fetched
                         links.append((urljoin(current_url, href), anchor.get_text(" ", strip=True)))
                 for element in soup(["script", "style", "noscript", "nav", "footer", "header", "svg"]):
                     element.decompose()
-                text = soup.get_text(" ", strip=True)
-            normalized_text = " ".join(text.split())
+                text = structured_page_text(soup)
+                readable_links = list(dict.fromkeys(
+                    (label, link) for link, label in links
+                    if label and link.startswith("https://") and not link.endswith("#")
+                ))[:100]
+                if readable_links:
+                    text += "\n## Page links\n" + "\n".join(
+                        f"Link: {label} — {link}" for label, link in readable_links
+                    )
+            normalized_text = "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip())
             if len(normalized_text) < 40:
                 raise ValueError("The page does not contain enough readable content to index.")
             if len(normalized_text) > MAX_TEXT_CHARS:
@@ -217,7 +227,30 @@ async def fetch_public_site(url: str, max_pages: int = 10) -> list[FetchedPage]:
 
 
 def chunk_text(content: str) -> list[str]:
-    chunks: list[str] = []
+    if "## " in content or "• " in content:
+        chunks: list[str] = []
+        lines: list[str] = []
+        heading = ""
+        for line in content.splitlines():
+            if line.startswith("## "):
+                if lines:
+                    chunks.append("\n".join(lines))
+                heading = line
+                lines = [line]
+            elif len(line) > CHUNK_SIZE:
+                if lines:
+                    chunks.append("\n".join(lines))
+                chunks.extend(chunk_text(line))
+                lines = [heading] if heading else []
+            elif len("\n".join(lines)) + len(line) + 1 > CHUNK_SIZE:
+                chunks.append("\n".join(lines))
+                lines = ([heading] if heading else []) + [line]
+            else:
+                lines.append(line)
+        if lines:
+            chunks.append("\n".join(lines))
+        return chunks
+    chunks = []
     start = 0
     while start < len(content):
         end = min(start + CHUNK_SIZE, len(content))

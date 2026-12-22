@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
 from app.services.contracts import GenerationRequest, GenerationResult
+from app.services.page_structure import answer_named_list, answer_page_link, answer_structured_list
 from app.services.question_understanding import normalize_question, retrieval_terms, search_terms
 
 QUESTION_FILLER = {
@@ -302,24 +303,17 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
         for sentence in sentences:
             sentence_terms = set(re.findall(r"[a-z0-9]+", sentence.lower()))
             overlap = len(sentence_terms & expanded) + sum(term in sentence_terms for term in set(terms))
+            def matches_subject(word: str) -> bool:
+                return bool(set(retrieval_terms(word)) & sentence_terms) or (
+                    len(word) >= 5 and any(
+                        len(candidate) >= 5 and SequenceMatcher(None, word, candidate).ratio() >= 0.8
+                        for candidate in sentence_terms
+                    )
+                )
             subject_hits = sum(
-                word in sentence_terms or (
-                    len(word) >= 5 and any(
-                        len(candidate) >= 5 and SequenceMatcher(None, word, candidate).ratio() >= 0.8
-                        for candidate in sentence_terms
-                    )
-                )
-                for word in subjects
+                matches_subject(word) for word in subjects
             )
-            specific_hit = not specific or any(
-                word in sentence_terms or (
-                    len(word) >= 5 and any(
-                        len(candidate) >= 5 and SequenceMatcher(None, word, candidate).ratio() >= 0.8
-                        for candidate in sentence_terms
-                    )
-                )
-                for word in specific
-            )
+            specific_hit = not specific or any(matches_subject(word) for word in specific)
             if overlap and subject_hits >= required and specific_hit:
                 candidates.append((overlap, sentence.strip(), evidence.reference_id))
     if not candidates:
@@ -486,6 +480,13 @@ class MockLLMProvider:
                 answer=answer, cited_source_ids=source_ids,
                 provider=self.provider_name, model=self.model_name,
             )
+        structured_answer = answer_page_link(request) or answer_structured_list(request) or answer_named_list(request)
+        if structured_answer is not None:
+            answer, source_ids = structured_answer
+            return GenerationResult(
+                answer=answer, cited_source_ids=source_ids,
+                provider=self.provider_name, model=self.model_name,
+            )
         # A course name alone cannot establish a separate claim about its terms.
         for requested_detail, evidence_detail in _DETAIL_QUALIFIERS:
             if re.search(requested_detail, question, re.I) and not any(
@@ -529,7 +530,7 @@ class MockLLMProvider:
                     provider=self.provider_name,
                     model=self.model_name,
                 )
-            focused = _focused_excerpt(request, _question_terms(question))
+            focused = None
         else:
             confirmation = _specific_course_confirmation(question, sections)
             if confirmation:
