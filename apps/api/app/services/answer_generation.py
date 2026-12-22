@@ -43,7 +43,7 @@ class EvidenceBackedAnswerGenerator:
             GenerationRequest(question=request.query, evidence=evidence, language=request.language)
         )
         retrieved_source_ids = {item.reference_id for item in evidence}
-        if not set(result.cited_source_ids).issubset(retrieved_source_ids):
+        if (not result.abstained and not result.cited_source_ids) or not set(result.cited_source_ids).issubset(retrieved_source_ids):
             return GenerationResult(
                 answer=(
                     "I could not verify that from the approved information available. "

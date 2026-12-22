@@ -304,6 +304,8 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
         return None
     expanded = set(retrieval_terms(request.question))
     subjects = set(search_terms(request.question)) - _COUNT_FILLER
+    if subjects - {"name", "current", "present", "details"}:
+        subjects -= {"name", "current", "present", "details"}
     general_terms = {
         "course", "courses", "offered", "offer", "offers", "program", "programs",
         "information", "details", "list", "available", "about", "faculty", "department",
@@ -536,6 +538,8 @@ class MockLLMProvider:
                 focused = _general_price_excerpt(request)
         elif re.search(r"\b(?:how long|duration|how many (?:weeks|months))\b", question, re.I):
             focused = _answer_course_duration(question, sections)
+            if focused is None:
+                focused = _focused_excerpt(request, terms)
         elif COURSE_LIST_QUESTION.search(question) or COURSE_LIST_WITH_NAMED_ITEMS.search(question):
             qualifier = re.search(
                 r"\b(?:courses?|programs?)\b.*?\b(?:at|in|for|of)\s+(.+?)[?.!]*$",

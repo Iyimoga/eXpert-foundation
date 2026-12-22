@@ -56,6 +56,13 @@ def retrieval_terms(question: str) -> list[str]:
         {"price", "cost", "costs", "fee", "fees", "tuition", "charge"},
         {"duration", "long", "weeks", "months"},
         {"enroll", "enrol", "registration", "register", "admission"},
+        {"vc", "vice", "chancellor"},
+        {"founder", "founded", "established", "founding"},
+        {"remote", "online", "virtual", "distance"},
+        {"campus", "campuses", "site"},
+        {"deadline", "closing", "closes", "due"},
+        {"refund", "refunds", "reimbursement"},
+        {"requirements", "requirement", "eligibility", "qualifications"},
     )
     expanded = list(terms)
     for group in equivalents:

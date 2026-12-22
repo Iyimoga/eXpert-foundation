@@ -53,9 +53,17 @@ class PostgresFullTextRetriever:
             limit %s
             """,
             (query_terms, request.organization_id, request.chatbot_id,
-             max(request.limit, 100 if target else 40 if link_request else request.limit)),
+             max(request.limit, 100 if target else 40)),
         )
         rows = await cursor.fetchall()
+        if not target and not link_request:
+            wanted = set(search_terms(request.query)) - {"previous", "topic", "price", "duration"}
+            def relevance(row):
+                title_words = set(search_terms(row[2] or ""))
+                content_words = set(search_terms(row[3]))
+                return (len(wanted & (title_words | content_words)),
+                        len(wanted & title_words), float(row[5]))
+            rows = sorted(rows, key=relevance, reverse=True)[:request.limit]
         if link_request and not target:
             wanted = set(search_terms(request.query)) - {"link", "website", "url", "page", "access"}
             rows = sorted(rows, key=lambda row: (
