@@ -68,14 +68,20 @@ class PostgresFullTextRetriever:
             pages: dict[tuple, list] = {}
             for row in rows:
                 pages.setdefault((row[0], row[4], row[2]), []).append(row)
-            page, fragments = max(
+            ranked_pages = sorted(
                 pages.items(),
                 key=lambda pair: (*list_page_score(target, pair[0][2], [r[3] for r in pair[1]]),
                                   float(pair[1][0][5])),
+                reverse=True,
             )
-            source_id, url, title = page
-            score = list_page_score(target, title, [r[3] for r in fragments])
-            if url and any(score):
+            source_id = ranked_pages[0][0][0]
+            expanded_rows = []
+            for (candidate_source, url, title), fragments in ranked_pages[:12]:
+                if candidate_source != source_id or not url:
+                    continue
+                score = list_page_score(target, title, [r[3] for r in fragments])
+                if not any(score):
+                    continue
                 expanded = await self.connection.execute(
                     """
                     select source_id, id, coalesce(metadata->>'title', %s), content,
@@ -86,11 +92,12 @@ class PostgresFullTextRetriever:
                     order by ordinal
                     limit 100
                     """,
-                    (title, url, request.organization_id, request.chatbot_id, source_id, url, url),
+                    (title, url, request.organization_id, request.chatbot_id, candidate_source, url, url),
                 )
-                rows = await expanded.fetchall()
-            else:
-                rows = rows[:request.limit]
+                expanded_rows.extend(await expanded.fetchall())
+                if len(expanded_rows) >= 100:
+                    break
+            rows = expanded_rows[:100] or ranked_pages[0][1][:request.limit]
         return [
             Evidence(
                 source_id=str(row[0]),

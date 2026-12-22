@@ -120,6 +120,20 @@ def _course_sections(request: GenerationRequest) -> list[CourseSection]:
     """Split retrieved course catalog text into duration/title/description/price sections."""
     sections: dict[str, CourseSection] = {}
     for evidence in request.evidence:
+        # Catalog cards often put the title before the duration.
+        for block in re.split(r"(?m)^## ", evidence.content)[1:]:
+            title, _, body = block.partition("\n")
+            duration = re.search(
+                r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+"
+                r"(?:weeks?|months?|years?)\b", body, re.I,
+            )
+            if not title.strip() or not duration or len(title) > 100:
+                continue
+            name = title.strip()
+            sections.setdefault(name.casefold(), CourseSection(
+                name=name, duration=duration.group(), content=block.strip(),
+                source_id=evidence.reference_id,
+            ))
         header_matches = list(COURSE_HEADER.finditer(evidence.content))
         candidates = [
             (match.start(), " ".join(match.group("name").split()), " ".join(match.group("duration").split()))
@@ -528,9 +542,12 @@ class MockLLMProvider:
             catalog_request = request
             if qualifier:
                 words = set(search_terms(qualifier.group(1)))
-                matching = [item for item in request.evidence if words and words.issubset(
-                    set(search_terms(f"{item.title} {item.content}"))
-                )]
+                source_words: dict[str, set[str]] = {}
+                for item in request.evidence:
+                    source_words.setdefault(item.source_id, set()).update(
+                        search_terms(f"{item.title} {item.content}")
+                    )
+                matching = [item for item in request.evidence if words and words.issubset(source_words[item.source_id])]
                 catalog_request = replace(request, evidence=matching)
             catalog = _course_list(catalog_request)
             if catalog is not None:

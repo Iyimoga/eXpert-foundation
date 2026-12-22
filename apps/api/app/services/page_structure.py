@@ -58,7 +58,10 @@ def list_page_score(target: str, title: str, contents: list[str]) -> tuple[int, 
     )
     names = sum(len(re.findall(r"\b(?:weeks?|months?|years?)\s+[A-Z][\w+#/-]*", content))
                 for content in contents) if "course" in wanted else 0
-    return title_match, min(headings, 5), min(names, 20)
+    bullet_count = sum(
+        line.startswith("• ") for content in contents for line in content.splitlines()
+    ) if headings or title_match else 0
+    return int(bool(names or bullet_count)), min(names + bullet_count, 20), title_match
 
 
 def answer_structured_list(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:

@@ -21,6 +21,17 @@ async def test_catalog_uses_all_fragments_without_inventing_a_single_course():
 
 
 @pytest.mark.asyncio
+async def test_organization_qualified_catalog_uses_sibling_pages():
+    evidence = [
+        Evidence("hub", "a", "Ace Tech Hub", "## Training\nOur training options."),
+        Evidence("hub", "b", "Accounting", "## Accounting\nDuration: Three months"),
+        Evidence("hub", "c", "Statistics", "## Statistics\nDuration: Two months"),
+    ]
+    result = await MockLLMProvider().generate(GenerationRequest("List of courses at Ace Tech Hub", evidence))
+    assert "Accounting" in result.answer and "Statistics" in result.answer
+
+
+@pytest.mark.asyncio
 async def test_faculties_exclude_adjacent_departments():
     evidence = [Evidence(
         "s", "a", "Faculties and Colleges",
