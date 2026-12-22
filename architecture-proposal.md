@@ -42,7 +42,7 @@ flowchart LR
 7. **Identity and tenant policy:** Resolve organization and assistant from trusted server-side state. Check membership, role, channel binding, allowed operations, quotas, and rate limits before accessing knowledge or calling a model.
 8. **Conversation orchestrator:** A single deterministic workflow manages context, retrieval, prompt assembly, provider calls, citation validation, abstention, email handoff, and channel-specific response formatting. Models cannot choose the tenant, change permissions, or create new tools.
 9. **Knowledge pipeline:** Admins approve public URLs, documents, text, and synced connector records. Validate and parse safely, preserve provenance and freshness, chunk consistently, and embed using a recorded model/dimension. Retrieval filters by authorized tenant, assistant, source status, visibility, and freshness before ranking results.
-10. **Provider interfaces:** Keep generation and embeddings behind separate interfaces. Begin with one inexpensive model and one embedding configuration. Bound context, retrieval size, output tokens, timeout, retries, and concurrency. Record model version and usage; change providers only with evaluation.
+10. **Provider interfaces:** Keep generation and embeddings behind separate interfaces. Use the mock provider for routine development and plan GPT-6 Luna for live evaluations after development. Bound context, retrieval size, output tokens, timeout, retries, and concurrency. Record model version and usage; change providers only with evaluation.
 11. **Usage and observability:** Enforce hard caps by organization, assistant, channel, and model use. Track token estimates, requests, latency, error rates, queue depth, and handoff delivery. Avoid routine retention of full prompts and visitor messages.
 
 ## Tenant isolation and data model
@@ -89,7 +89,7 @@ Each connector declares supported capabilities and permissions. Unsupported capa
 
 Render hosts the FastAPI service. The dashboard can use a Render static site if its Next.js build supports static export, or a web service if server rendering is required. Supabase provides managed PostgreSQL. The development API is deployed at https://expert-api-flyb.onrender.com. The Supabase project is in West EU (Ireland); its application schema is pending. Microsoft Entra External ID remains the planned identity provider.
 
-This is a development path with free plan limits. Render free instances can sleep after inactivity and share monthly usage allowances. Supabase Free has storage limits and may pause inactive projects. Check current platform pricing before adding paid services. Live AI and email delivery can incur separate charges. Keep mock AI enabled for ordinary development.
+This is a development path with free plan limits. Render free instances can sleep after inactivity and share monthly usage allowances. Supabase Free has storage limits and may pause inactive projects. Check current platform pricing before adding paid services. OpenAI API usage and email delivery can incur separate charges. Keep mock AI enabled for ordinary development.
 
 The Azure infrastructure files remain in the repository as historical deployment scaffolding. The existing database migrations require a compatibility review for Supabase. Hosted identity, database integration and pilot readiness remain pending.
 

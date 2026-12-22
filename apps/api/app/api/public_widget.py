@@ -15,7 +15,8 @@ from psycopg import Error as PostgresError
 from app.core.config import settings
 from app.core.database import database_pool
 from app.services.answer_generation import EvidenceBackedAnswerGenerator, conversation_response
-from app.services.contracts import HandoffNotification, RetrievalRequest
+from app.services.contracts import GenerationResult, HandoffNotification, RetrievalRequest
+from app.services.conversation_context import ConversationTurn, resolve_follow_up
 from app.services.handoff_notifications import create_handoff_notifier
 from app.services.openrouter_provider import ProviderResponseError
 from app.services.postgres_retriever import PostgresFullTextRetriever
@@ -28,6 +29,7 @@ logger = logging.getLogger("expert.widget")
 
 class WidgetMessage(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
+    previous_turn: ConversationTurn | None = None
 
     @field_validator("message")
     @classmethod
@@ -96,6 +98,8 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail="Enter a valid message.") from exc
 
+    resolved_question, needs_clarification = resolve_follow_up(payload.message, payload.previous_turn)
+
     evidence = []
     conversation = None
     reservation_id = None
@@ -156,18 +160,25 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
                     detail = "This assistant is not available on this website."
                 raise HTTPException(status_code=429 if reason != "assistant_unavailable" else 403, detail=detail)
 
-            conversation = conversation_response(payload.message)
+            conversation = (
+                GenerationResult(
+                    answer="Which item do you mean? Please tell me its name.",
+                    provider="conversation",
+                    model="clarification",
+                )
+                if needs_clarification else conversation_response(payload.message)
+            )
             if conversation is None:
                 retriever = PostgresFullTextRetriever(connection)
                 retrieval_request = RetrievalRequest(
                     organization_id=str(organization_id),
                     chatbot_id=str(assistant_id),
-                    query=payload.message,
+                    query=resolved_question,
                     limit=20 if re.search(
                         r"\b(course|courses|training|program|programs|tuition|fee|fees|price|prices|"
                         r"python|web development|website development|web dev|java|javascript|"
                         r"data science|machine learning|artificial intelligence|graphic design|c\+\+)\b",
-                        payload.message,
+                        resolved_question,
                         re.I,
                     ) else 5,
                 )
@@ -227,6 +238,7 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
         {
             "assistant": assistant_name,
             "answer": result.answer,
+            "resolved_question": resolved_question[:1000],
             "abstained": result.abstained,
             "citations": list(citations_by_id.values()),
             "handoff_available": bool(

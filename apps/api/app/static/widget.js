@@ -37,6 +37,8 @@
   const input = shadow.querySelector(".input");
   const send = shadow.querySelector(".send");
   let greeted = false;
+  // Keep one successful turn in memory for this widget session only.
+  let previousTurn = null;
 
   function appendMessage(text, role, citations = []) {
     const bubble = document.createElement("div");
@@ -115,11 +117,15 @@
       const response = await fetch(`${apiBase}/api/v1/public/assistants/${assistantId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=UTF-8" },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message, previous_turn: previousTurn }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "The assistant could not reply. Please try again later.");
       appendMessage(result.answer, "assistant", result.citations || []);
+      previousTurn = result.abstained || typeof result.answer !== "string" ? null : {
+        question: (result.resolved_question || message).slice(0, 1000),
+        answer: result.answer.slice(0, 4000),
+      };
       if (result.abstained && result.handoff_available) appendHandoffPrompt(message);
     } catch (error) {
       appendMessage(error instanceof Error ? error.message : "The assistant could not reply. Please try again later.", "assistant");

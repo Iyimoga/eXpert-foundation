@@ -15,12 +15,12 @@ The assistant retrieves approved evidence before answering, shows citations, and
 | Database | Supabase Free PostgreSQL | Host application data in the eXpert Development DB project. Confirm compatibility with the existing PostgreSQL schema before initialization. |
 | Identity | Microsoft Entra External ID | OAuth 2.0 / OIDC access tokens; API validates tokens and separately resolves organization membership. |
 | Development AI | Deterministic mock | Keeps routine development and evaluation free; use a live provider only for intentional quality checks. |
-| Live AI | Direct OpenAI API through provider adapter | Optional and disabled by default; OpenAI billing is separate from Azure. |
+| Live AI | OpenAI GPT-6 Luna | Planned after mock development. API usage is billed separately; evaluate answer quality and confirm the budget before enabling. |
 | Handoff email | HTTPS email API adapter | Optional and disabled by default; configure a provider and budget before enabling. |
 
 Render and Supabase are the development hosting targets. The Render API is deployed at https://expert-api-flyb.onrender.com and the Supabase development project is healthy in West EU (Ireland). The API health and readiness pages were reported OK. Application tables have not yet been initialized.
 
-Keep mock AI as the default. Check free usage limits and billing before adding services. Render free web services can sleep and share monthly instance hours. Supabase free projects have storage limits and may pause when inactive. Live AI and email providers can incur separate costs. This arrangement is for development and staging.
+Keep mock AI as the default. After development with mock AI, evaluate GPT-6 Luna as the live model. Its API is usage based. Use live requests only after confirming the budget and current rates. Render free web services can sleep and share monthly instance hours. Supabase free projects have storage limits and may pause when inactive. Live AI and email providers can incur separate costs. This arrangement is for development and staging.
 
 ## Scope
 
