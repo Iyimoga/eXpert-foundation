@@ -298,7 +298,7 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
         return None
     candidates: list[tuple[int, str, str]] = []
     for evidence in request.evidence:
-        sentences = re.split(r"(?<=[.!?])\s+", evidence.content)
+        sentences = re.split(r"(?<=[.!?])\s+|\n+", evidence.content)
         for sentence in sentences:
             sentence_terms = set(re.findall(r"[a-z0-9]+", sentence.lower()))
             overlap = len(sentence_terms & expanded) + sum(term in sentence_terms for term in set(terms))
@@ -314,7 +314,9 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
             )
             specific_hit = not specific or any(matches_subject(word) for word in specific)
             if overlap and subject_hits >= required and specific_hit:
-                candidates.append((overlap, sentence.strip(), evidence.reference_id))
+                cleaned = re.sub(r"^#+\s*", "", sentence.strip())
+                if cleaned:
+                    candidates.append((overlap, cleaned, evidence.reference_id))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0], reverse=True)

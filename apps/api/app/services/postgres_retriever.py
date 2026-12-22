@@ -86,7 +86,7 @@ class PostgresFullTextRetriever:
                     order by ordinal
                     limit 100
                     """,
-                    (title, url, request.organization_id, request.chatbot_id, source_id, url, url, url),
+                    (title, url, request.organization_id, request.chatbot_id, source_id, url, url),
                 )
                 rows = await expanded.fetchall()
             else:

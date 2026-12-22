@@ -43,6 +43,8 @@ def list_target(question: str) -> str | None:
         target = re.search(r"\b(\w+)\s+(?:offered|available|are offered|are available)\b", question, re.I)
     if not target:
         target = re.search(r"\b(?:what|which)\s+([\w-]+s)\b", question, re.I)
+    if not target:
+        target = re.fullmatch(r"\s*([a-z][a-z-]{2,}s)\s*", question, re.I)
     return target.group(1) if target else None
 
 

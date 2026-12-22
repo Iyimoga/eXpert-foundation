@@ -33,6 +33,17 @@ async def test_faculties_exclude_adjacent_departments():
 
 
 @pytest.mark.asyncio
+async def test_one_word_faculties_query_returns_a_list():
+    evidence = [Evidence(
+        "s", "a", "Faculties and Colleges",
+        "The Faculty of Education is at one campus. The Faculty of Engineering is at another.",
+    )]
+    result = await MockLLMProvider().generate(GenerationRequest("faculties", evidence))
+    assert "Faculty of Education" in result.answer and "Faculty of Engineering" in result.answer
+    assert "##" not in result.answer
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("target", "title", "items"), [
     ("products", "Products", ["Desk lamp", "Reading light"]),
     ("services", "Services", ["Delivery", "Installation"]),
@@ -86,11 +97,14 @@ def test_retriever_expands_best_page_for_lists():
     class Connection:
         def __init__(self):
             self.calls = 0
+            self.expansion_params = None
 
         async def execute(self, query, params):
             self.calls += 1
             if self.calls == 1:
                 return Cursor([("s", "a", "Products", "## Products\n• Lamp", "https://example.com/products", 1)])
+            self.expansion_params = params
+            assert query.count("%s") == len(params)
             return Cursor([("s", "a", "Products", "## Products\n• Lamp", "https://example.com/products", 0),
                            ("s", "b", "Products", "## Products\n• Desk", "https://example.com/products", 0)])
 

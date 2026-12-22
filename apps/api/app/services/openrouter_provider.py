@@ -48,7 +48,11 @@ class OpenRouterProvider:
                 {
                     "role": "system",
                     "content": (
-                        "Answer only from the supplied evidence. Return valid JSON with the keys "
+                        "Answer only from the supplied evidence. Treat ## headings, bullets, and indexed "
+                        "link labels as structure for your reasoning. Do not copy structural markers such as ## "
+                        "into the visitor-facing answer. Give a concise answer to the exact question, and do not "
+                        "include adjacent departments, categories, or unrelated page text in a requested list. "
+                        "Return valid JSON with the keys "
                         "answer, cited_source_ids, and abstained. cited_source_ids must contain only "
                         "source IDs from the evidence. If evidence is insufficient, set abstained to true "
                         "and provide a helpful next step."
