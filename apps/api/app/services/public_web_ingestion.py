@@ -6,13 +6,13 @@ import ipaddress
 import re
 import socket
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import aiohttp
 from aiohttp.abc import AbstractResolver
 from bs4 import BeautifulSoup
 
-from app.services.page_structure import structured_page_text
+from app.services.page_structure import navigation_label, structured_page_text
 
 MAX_PAGE_BYTES = 2 * 1024 * 1024
 MAX_TEXT_CHARS = 120_000
@@ -32,6 +32,35 @@ class FetchedPage:
     text: str
     content_hash: str
     links: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    section_anchors: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+
+
+def heading_anchors(soup: BeautifulSoup, url: str) -> tuple[tuple[str, str], ...]:
+    """Keep only fragment identifiers actually present on page headings."""
+    anchors = []
+    for heading in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6"]):
+        child = heading.find("a", attrs={"name": True})
+        identifier = heading.get("id") or (child.get("name") if child else None)
+        label = heading.get_text(" ", strip=True)
+        if identifier and label:
+            anchors.append((label, url.split("#", 1)[0] + "#" + quote(str(identifier), safe="")))
+    return tuple(anchors)
+
+
+def attributed_chunks(page: FetchedPage) -> list[tuple[str, str]]:
+    """Associate each chunk with its actual heading destination when available."""
+    anchors = dict(page.section_anchors)
+    sections = re.split(r"(?m)(?=^## )", page.text)
+    result = []
+    for section in sections:
+        if not section.strip():
+            continue
+        heading = section.split("\n", 1)[0][3:].strip() if section.startswith("## ") else ""
+        destination = anchors.get(heading)
+        if not destination:
+            destination = (page.url.split("#", 1)[0] + "#:~:text=" + quote(heading, safe="")) if heading else page.url
+        result.extend((chunk, destination) for chunk in chunk_text(section))
+    return result
 
 
 def validate_source_url(url: str) -> str:
@@ -119,10 +148,12 @@ async def _fetch_public_page(client: aiohttp.ClientSession, url: str) -> Fetched
             raw = b"".join(chunks)
             decoded = raw.decode(response.charset or "utf-8", errors="replace")
             links: list[tuple[str, str]] = []
+            anchors = ()
             if content_type == "text/plain":
                 title, text = current_url, decoded
             else:
                 soup = BeautifulSoup(decoded, "html.parser")
+                anchors = heading_anchors(soup, current_url)
                 title = soup.title.get_text(" ", strip=True) if soup.title else current_url
                 for anchor in soup.select("a[href]"):
                     href = anchor.get("href", "").strip()
@@ -133,7 +164,7 @@ async def _fetch_public_page(client: aiohttp.ClientSession, url: str) -> Fetched
                 text = structured_page_text(soup)
                 readable_links = list(dict.fromkeys(
                     (label, link) for link, label in links
-                    if label and link.startswith("https://") and not link.endswith("#")
+                    if label and not navigation_label(label) and link.startswith("https://") and not link.endswith("#")
                 ))[:100]
                 if readable_links:
                     text += "\n## Page links\n" + "\n".join(
@@ -150,6 +181,7 @@ async def _fetch_public_page(client: aiohttp.ClientSession, url: str) -> Fetched
                 text=normalized_text,
                 content_hash=hashlib.sha256(normalized_text.encode("utf-8")).hexdigest(),
                 links=tuple(links),
+                section_anchors=anchors,
             )
     raise ValueError("Could not fetch the approved website.")
 

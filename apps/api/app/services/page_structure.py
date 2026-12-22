@@ -8,6 +8,14 @@ from app.services.contracts import GenerationRequest
 from app.services.question_understanding import search_terms
 
 
+def navigation_label(label: str) -> bool:
+    """Identify interface navigation labels that carry no subject information."""
+    return bool(re.fullmatch(
+        r"\s*(?:skip to (?:main )?content|skip navigation|home|menu|search|back|next|previous|read more|click here)\s*",
+        label, re.I,
+    ))
+
+
 def structured_page_text(soup: BeautifulSoup) -> str:
     """Keep headings and list items visible after HTML is converted to text."""
     for element in soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6", "li", "p"]):
@@ -142,7 +150,7 @@ def answer_page_link(request: GenerationRequest) -> tuple[str, tuple[str, ...]] 
             match = re.fullmatch(r"Link: (.+?) — (https://\S+)", line.strip())
             if not match:
                 match = re.fullmatch(r"Link listed on .*?: (.+?)\. Destination: (https://\S+)", line.strip())
-            if match and wanted.issubset(_words(match.group(1))):
+            if match and not navigation_label(match.group(1)) and wanted.issubset(_words(match.group(1))):
                 matches.append((len(_words(match.group(1))), match.group(1), match.group(2), item.reference_id))
     if not matches:
         return None

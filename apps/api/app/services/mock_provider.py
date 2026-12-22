@@ -318,6 +318,8 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
     for evidence in request.evidence:
         sentences = re.split(r"(?<=[.!?])\s+|\n+", evidence.content)
         for sentence in sentences:
+            if sentence.strip().startswith(("Link:", "Link listed on ", "## Page links")):
+                continue
             sentence_terms = set(re.findall(r"[a-z0-9]+", sentence.lower()))
             overlap = len(sentence_terms & expanded) + sum(term in sentence_terms for term in set(terms))
             def matches_subject(word: str) -> bool:

@@ -13,9 +13,10 @@ from pydantic import BaseModel, Field, field_validator
 from app.core.config import settings
 from app.core.database import database_pool
 from app.core.identity import AuthenticatedPrincipal, require_authenticated_principal
+from app.services.page_structure import navigation_label
 from app.services.public_web_ingestion import (
     UnsafeSourceURL,
-    chunk_text,
+    attributed_chunks,
     fetch_public_site,
     validate_source_url,
 )
@@ -40,19 +41,19 @@ def _build_chunk_rows(pages) -> list[tuple[int, str, str, str]]:
     indexed_chunks: list[tuple[int, str, str, str]] = []
     seen_links = set()
     for page in pages:
-        for text in chunk_text(page.text):
+        for text, destination in attributed_chunks(page):
             indexed_chunks.append((
                 len(indexed_chunks),
                 text,
                 hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                json.dumps({"canonical_url": page.url, "title": page.title}),
+                json.dumps({"canonical_url": destination, "title": page.title}),
             ))
         # Preserve useful navigation links even when the page text omits its menu.
         # These records describe the link listing only, not the destination's contents.
         for url, label in page.links:
             parsed = urlsplit(url)
             if (
-                parsed.scheme != "https" or not parsed.hostname or not label
+                parsed.scheme != "https" or not parsed.hostname or not label or navigation_label(label)
                 or not (
                     any(term in label.casefold() for term in (
                         "portal", "apply online", "application", "undergraduate program",

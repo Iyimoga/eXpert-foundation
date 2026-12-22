@@ -56,6 +56,9 @@ class PostgresFullTextRetriever:
              max(request.limit, 100 if target else 40)),
         )
         rows = await cursor.fetchall()
+        # Navigation records describe destinations, not the contents of those pages.
+        if not link_request:
+            rows = [row for row in rows if not row[3].startswith("Link listed on ")]
         if not target and not link_request:
             wanted = set(search_terms(request.query)) - {"previous", "topic", "price", "duration"}
             def relevance(row):
