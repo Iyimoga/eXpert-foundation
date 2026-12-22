@@ -7,12 +7,6 @@ from uuid import NAMESPACE_URL, uuid5
 from app.services.contracts import Evidence, RetrievalRequest
 from app.services.question_understanding import retrieval_terms
 
-COURSE_SUBJECT_TERMS = {
-    "python", "web", "development", "website", "java", "javascript", "data",
-    "science", "machine", "learning", "artificial", "intelligence", "graphic",
-    "design", "programming", "cpp",
-}
-
 
 class PostgresFullTextRetriever:
     def __init__(self, connection) -> None:
@@ -27,17 +21,13 @@ class PostgresFullTextRetriever:
             re.I,
         )
         if catalog_request:
-            # Catalog entries can be split into chunks that never repeat "courses".
-            terms = list(dict.fromkeys(terms + sorted(COURSE_SUBJECT_TERMS)))
+            terms = list(dict.fromkeys(terms + ["course", "courses", "training", "program", "programs"]))
         if not terms:
             return []
-        # Course intent queries should rank the subject itself, not words such as
-        # "want", "learn", or "interested" that commonly appear in unrelated page text.
-        if not catalog_request and set(terms) & COURSE_SUBJECT_TERMS:
-            terms = [term for term in terms if term in COURSE_SUBJECT_TERMS]
-        if not terms:
-            return []
-        query_terms = " | ".join(dict.fromkeys(terms))
+        # Prefixes help retrieve candidates for inflections and minor spelling errors.
+        # Exact terms remain in the query for ranking.
+        prefixes = [f"{term[:5]}:*" for term in terms if len(term) >= 7]
+        query_terms = " | ".join(dict.fromkeys(terms + prefixes))
         cursor = await self.connection.execute(
             """
             with search_query as (

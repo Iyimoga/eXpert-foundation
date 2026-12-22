@@ -14,6 +14,8 @@ from app.core.database import database_pool
 from app.core.identity import AuthenticatedPrincipal, require_authenticated_principal
 from app.services.answer_generation import EvidenceBackedAnswerGenerator
 from app.services.contracts import RetrievalRequest
+from app.services.contracts import GenerationResult
+from app.services.conversation_context import ConversationTurn, resolve_follow_up
 from app.services.openrouter_provider import ProviderResponseError
 from app.services.postgres_retriever import PostgresFullTextRetriever
 from app.services.provider_factory import create_llm_provider
@@ -36,6 +38,8 @@ def _answer_retrieval_limit(question: str) -> int:
 
 class AnswerQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
+    previous_turn: ConversationTurn | None = None
+    history: list[ConversationTurn] = Field(default_factory=list, max_length=4)
 
     @field_validator("question")
     @classmethod
@@ -55,6 +59,7 @@ class AnswerResponse(BaseModel):
     answer: str
     abstained: bool
     citations: Sequence[Citation]
+    resolved_question: str
 
 
 @router.post(
@@ -72,6 +77,9 @@ async def ask_assistant(
         raise HTTPException(status_code=503, detail="Database is not configured")
 
     evidence = []
+    resolved_question, needs_clarification = resolve_follow_up(
+        payload.question, payload.previous_turn, payload.history
+    )
     try:
         async with database_pool.connection() as connection, connection.transaction():
             await connection.execute("select set_config('app.user_sub', %s, true)", (principal.subject,))
@@ -90,8 +98,8 @@ async def ask_assistant(
             retrieval_request = RetrievalRequest(
                 organization_id=str(organization_id),
                 chatbot_id=str(assistant_id),
-                query=payload.question,
-                limit=_answer_retrieval_limit(payload.question),
+                query=resolved_question,
+                limit=_answer_retrieval_limit(resolved_question),
             )
             evidence = await retriever.retrieve(retrieval_request)
     except HTTPException:
@@ -101,8 +109,16 @@ async def ask_assistant(
 
     provider = create_llm_provider(settings)
     try:
-        result = await EvidenceBackedAnswerGenerator(retriever, provider).answer_with_evidence(
-            retrieval_request, evidence
+        result = (
+            GenerationResult(
+                answer="Which item do you mean? Please tell me its name.",
+                provider="conversation",
+                model="clarification",
+            )
+            if needs_clarification else
+            await EvidenceBackedAnswerGenerator(retriever, provider).answer_with_evidence(
+                retrieval_request, evidence
+            )
         )
     except (httpx.HTTPError, ProviderResponseError, ValueError) as exc:
         raise HTTPException(
@@ -124,4 +140,5 @@ async def ask_assistant(
         answer=result.answer,
         abstained=result.abstained,
         citations=list(citations_by_id.values()),
+        resolved_question=resolved_question[:1000],
     )

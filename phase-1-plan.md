@@ -24,6 +24,14 @@ Keep mock AI as the default. After development with mock AI, evaluate GPT-6 Luna
 
 ## Scope
 
+Conversation follow-ups should work across the website widget and clients of the
+answer API. The API accepts an optional previous turn and returns the resolved
+question. Mobile apps and future platform integrations can pass that context
+when they have a conversation. Nestuge remains a source connector and can
+provide approved product and public hub content to the same answer pipeline.
+Source ingestion and answer quality should be evaluated across schools,
+training centres, businesses and other supported platforms.
+
 The pilot supports English general support enquiries from approved public pages and documents. It includes organization isolation, source status, evidence-backed answers, citations, abstention, usage metering, evaluation, and email notification on human handoff.
 
 It excludes private student data, student-specific inquiries, medical advice, admissions or eligibility decisions, autonomous actions, social media pages, and unlimited usage. Nestuge is a later read-only connector, limited to approved product and public hub content; no customer, transaction, membership-only, or write access.

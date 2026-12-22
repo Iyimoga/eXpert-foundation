@@ -30,6 +30,7 @@ logger = logging.getLogger("expert.widget")
 class WidgetMessage(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     previous_turn: ConversationTurn | None = None
+    history: list[ConversationTurn] = Field(default_factory=list, max_length=4)
 
     @field_validator("message")
     @classmethod
@@ -98,7 +99,9 @@ async def widget_message(public_id: UUID, request: Request) -> JSONResponse:
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail="Enter a valid message.") from exc
 
-    resolved_question, needs_clarification = resolve_follow_up(payload.message, payload.previous_turn)
+    resolved_question, needs_clarification = resolve_follow_up(
+        payload.message, payload.previous_turn, payload.history
+    )
 
     evidence = []
     conversation = None

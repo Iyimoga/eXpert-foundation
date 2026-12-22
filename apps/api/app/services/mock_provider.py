@@ -2,9 +2,10 @@
 
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from app.services.contracts import GenerationRequest, GenerationResult
-from app.services.question_understanding import normalize_question, retrieval_terms
+from app.services.question_understanding import normalize_question, retrieval_terms, search_terms
 
 QUESTION_FILLER = {
     "want", "learn", "learning", "study", "studying", "interested", "in", "join", "take",
@@ -18,6 +19,42 @@ QUESTION_FILLER = {
 }
 PRICE_QUESTION = re.compile(r"\b(?:price|prices|cost|costs|fee|fees|charge|charges|tuition)\b|how\s+much", re.I)
 PRICE_VALUE = re.compile(r"(?P<currency>₦|NGN|N)\s*(?P<amount>\d[\d,]*(?:\.\d{1,2})?)", re.I)
+GENERAL_AMOUNT = re.compile(
+    r"(?:[₦$£€₹]|\b(?:NGN|USD|GBP|EUR|GHS|KES|ZAR)\b)\s*\d[\d,]*(?:\.\d{1,2})?"
+    r"|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:NGN|USD|GBP|EUR|GHS|KES|ZAR)\b", re.I
+)
+_NUMBER_WORD = r"(?:\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)"
+_COUNT_QUESTION = re.compile(r"\b(?:how many|number of|total number of|total count of)\b", re.I)
+_COUNT_FILLER = {"have", "has", "there", "total", "number", "count", "many", "our", "their"}
+
+
+def _word_forms(word: str) -> set[str]:
+    if word == "faculty" or word == "faculties":
+        return {"faculty", "faculties"}
+    if word.endswith("ies") and len(word) > 4:
+        return {word, word[:-3] + "y"}
+    if word.endswith("s") and len(word) > 3:
+        return {word, word[:-1]}
+    return {word, word + "s"}
+
+
+def _count_excerpt(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
+    """Return a count only when the source explicitly associates it with the subject."""
+    subjects = [word for word in search_terms(request.question) if word not in _COUNT_FILLER]
+    if not subjects:
+        return None
+    forms = set().union(*(_word_forms(word) for word in subjects))
+    subject_pattern = "|".join(re.escape(word) for word in forms)
+    pattern = re.compile(
+        rf"\b{_NUMBER_WORD}\s+(?:[a-z]+\s+){{0,2}}(?:{subject_pattern})\b"
+        rf"|\b(?:{subject_pattern})\s+(?:in total\s+)?(?:are|is|number|total|totals)"
+        rf"\s*(?:of\s+|\s+)?{_NUMBER_WORD}\b", re.I
+    )
+    for evidence in request.evidence:
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", evidence.content):
+            if pattern.search(sentence):
+                return sentence.strip()[:600], (evidence.reference_id,)
+    return None
 COURSE_LIST_QUESTION = re.compile(
     r"\b(?:courses?\s+offered|what\s+(?:(?:technology|tech|training)\s+)?(?:courses?|training\s+programs?)|"
     r"which\s+.{0,35}\bcourses?\b|list\b.{0,35}\bcourses?\b|"
@@ -250,13 +287,40 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
     if not terms:
         return None
     expanded = set(retrieval_terms(request.question))
+    subjects = set(search_terms(request.question)) - _COUNT_FILLER
+    general_terms = {
+        "course", "courses", "offered", "offer", "offers", "program", "programs",
+        "information", "details", "list", "available", "about", "faculty", "department",
+    }
+    specific = subjects - general_terms
+    required = min(2, len(subjects))
+    if not required:
+        return None
     candidates: list[tuple[int, str, str]] = []
     for evidence in request.evidence:
         sentences = re.split(r"(?<=[.!?])\s+", evidence.content)
         for sentence in sentences:
             sentence_terms = set(re.findall(r"[a-z0-9]+", sentence.lower()))
             overlap = len(sentence_terms & expanded) + sum(term in sentence_terms for term in set(terms))
-            if overlap:
+            subject_hits = sum(
+                word in sentence_terms or (
+                    len(word) >= 5 and any(
+                        len(candidate) >= 5 and SequenceMatcher(None, word, candidate).ratio() >= 0.8
+                        for candidate in sentence_terms
+                    )
+                )
+                for word in subjects
+            )
+            specific_hit = not specific or any(
+                word in sentence_terms or (
+                    len(word) >= 5 and any(
+                        len(candidate) >= 5 and SequenceMatcher(None, word, candidate).ratio() >= 0.8
+                        for candidate in sentence_terms
+                    )
+                )
+                for word in specific
+            )
+            if overlap and subject_hits >= required and specific_hit:
                 candidates.append((overlap, sentence.strip(), evidence.reference_id))
     if not candidates:
         return None
@@ -266,6 +330,29 @@ def _focused_excerpt(request: GenerationRequest, terms: list[str]) -> tuple[str,
     if best_score < required_overlap:
         return None
     return best_sentence[:600], source_id
+
+
+def _general_price_excerpt(request: GenerationRequest) -> tuple[str, tuple[str, ...]] | None:
+    """Find a stated price for a named subject in any kind of source."""
+    subject = set(search_terms(request.question)) - {
+        "price", "prices", "cost", "costs", "fee", "fees", "charge", "charges",
+        "much", "pay", "payment", "course", "courses", "product", "products",
+        "service", "services", "per", "each", "amount",
+    }
+    if not subject:
+        return None
+    matches: list[tuple[int, str, str]] = []
+    for evidence in request.evidence:
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", evidence.content):
+            words = set(re.findall(r"[a-z0-9]+", sentence.casefold()))
+            overlap = len(subject & words)
+            if overlap and GENERAL_AMOUNT.search(sentence):
+                matches.append((overlap, sentence.strip(), evidence.reference_id))
+    if not matches:
+        return None
+    matches.sort(key=lambda item: item[0], reverse=True)
+    _, sentence, source_id = matches[0]
+    return sentence[:600], (source_id,)
 
 
 def _focused_course_excerpt(
@@ -387,6 +474,18 @@ class MockLLMProvider:
             )
 
         question = normalize_question(request.question)
+        if _COUNT_QUESTION.search(question):
+            count = _count_excerpt(request)
+            if count is None:
+                return GenerationResult(
+                    answer="I could not verify the count from the approved information available.",
+                    abstained=True, provider=self.provider_name, model=self.model_name,
+                )
+            answer, source_ids = count
+            return GenerationResult(
+                answer=answer, cited_source_ids=source_ids,
+                provider=self.provider_name, model=self.model_name,
+            )
         # A course name alone cannot establish a separate claim about its terms.
         for requested_detail, evidence_detail in _DETAIL_QUALIFIERS:
             if re.search(requested_detail, question, re.I) and not any(
@@ -405,10 +504,13 @@ class MockLLMProvider:
         sections = _course_sections(request)
         if PRICE_QUESTION.search(question) or PRICE_VALUE.search(question) or INSTALLMENT_REQUEST.search(question):
             focused = _answer_price_question(request, question)
+            if focused is None and not PRICE_CHANGE_REQUEST.search(question) and not INSTALLMENT_REQUEST.search(question):
+                focused = _general_price_excerpt(request)
         elif re.search(r"\b(?:how long|duration|how many (?:weeks|months))\b", question, re.I):
             focused = _answer_course_duration(question, sections)
         elif COURSE_LIST_QUESTION.search(question) or COURSE_LIST_WITH_NAMED_ITEMS.search(question):
-            catalog = _course_list(request)
+            qualified = re.search(r"\b(?:at|in|for|of)\s+(?:the\s+)?\w+", question, re.I)
+            catalog = _course_list(request) if not qualified else None
             if catalog is not None:
                 answer, source_ids = catalog
                 return GenerationResult(
@@ -417,7 +519,7 @@ class MockLLMProvider:
                     provider=self.provider_name,
                     model=self.model_name,
                 )
-            focused = None
+            focused = _focused_excerpt(request, _question_terms(question))
         else:
             confirmation = _specific_course_confirmation(question, sections)
             if confirmation:

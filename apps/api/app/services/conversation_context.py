@@ -12,16 +12,26 @@ class ConversationTurn(BaseModel):
 
 _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4,
              "last": -1}
-_REFERENCE = re.compile(r"\b(?:the\s+)?(first|second|third|fourth|fifth|last)\s+(?:one|course|program|option|item)\b", re.I)
+_REFERENCE = re.compile(
+    r"\b(?:the\s+)?(first|second|third|fourth|fifth|last)\s+"
+    r"(?:one|courses?|programs?|options?|items?|products?|services?|departments?|faculties|"
+    r"applications?|results?|articles?|entries|videos?|lessons?|modules?)\b"
+    r"(?:\s+(?:on|in|from)\s+(?:the\s+)?(?:list|results?)(?:\s+(?:above|below))?)?",
+    re.I,
+)
 _ITEM = re.compile(r"^\s*(?:[•*\-]|\d+[.)])\s+(.+?)\s*$", re.M)
 _PRONOUN = re.compile(r"\b(?:its|it|that one|this one)\b", re.I)
+_CONTINUATION = re.compile(r"^\s*(?:and\b|what about\b|how about\b|also\b)", re.I)
 
 
-def resolve_follow_up(message: str, previous: ConversationTurn | None) -> tuple[str, bool]:
+def resolve_follow_up(
+    message: str, previous: ConversationTurn | None, history: list[ConversationTurn] | None = None
+) -> tuple[str, bool]:
     """Return a standalone query and whether clarification is needed."""
+    turns = ([previous] if previous else []) + list(reversed(history or []))
     reference = _REFERENCE.search(message)
     if reference:
-        items = _ITEM.findall(previous.answer) if previous else []
+        items = next((_ITEM.findall(turn.answer) for turn in turns if _ITEM.search(turn.answer)), [])
         index = _ORDINALS[reference.group(1).casefold()]
         if not items or index >= len(items):
             return message, True
@@ -29,9 +39,11 @@ def resolve_follow_up(message: str, previous: ConversationTurn | None) -> tuple[
         if not item or len(item) > 160:
             return message, True
         return message[:reference.start()] + item + message[reference.end():], False
-    if previous and _PRONOUN.search(message):
+    if turns and (_PRONOUN.search(message) or _CONTINUATION.search(message)):
         # Carry the original topic forward without growing the history each turn.
-        topic = previous.question.split(" (Previous topic: ", 1)[-1].rstrip(")")
-        if topic and not _PRONOUN.search(topic):
-            return f"{message} (Previous topic: {topic[:600]})", False
+        for turn in turns:
+            topic = turn.question.split(" (Previous topic: ", 1)[-1].rstrip(")")
+            if topic and not _PRONOUN.search(topic):
+                return f"{message} (Previous topic: {topic[:600]})", False
+        return message, True
     return message, False
