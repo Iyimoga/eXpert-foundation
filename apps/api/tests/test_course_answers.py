@@ -5,6 +5,30 @@ from app.services.mock_provider import MockLLMProvider
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("question", ["Give me list of courses", "Courses offered at Ace Tech Hub"])
+async def test_course_list_phrasings(question: str) -> None:
+    evidence = [Evidence(
+        source_id="catalog", chunk_id="catalog-1", title="Ace Tech Hub",
+        content="Three months Python Programming Learn Python. Two months Graphic Design Learn design.",
+    )]
+    result = await MockLLMProvider().generate(GenerationRequest(question, evidence))
+    assert not result.abstained
+    assert "Python Programming" in result.answer
+    assert "Graphic Design" in result.answer
+    assert result.cited_source_ids == ("catalog",)
+
+
+@pytest.mark.asyncio
+async def test_course_list_does_not_substitute_unrelated_organization() -> None:
+    evidence = [Evidence(
+        source_id="catalog", chunk_id="catalog-1", title="Ace Tech Hub",
+        content="Three months Python Programming Learn Python.",
+    )]
+    result = await MockLLMProvider().generate(GenerationRequest("Courses offered at Other University", evidence))
+    assert result.abstained
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("question", ["Python", "I want to learn Python", "Python Programming"])
 async def test_short_course_queries_return_matching_details(question: str) -> None:
     evidence = [

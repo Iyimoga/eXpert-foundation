@@ -1,7 +1,7 @@
 """Deterministic local provider for tests and offline development."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
 from app.services.contracts import GenerationRequest, GenerationResult
@@ -509,8 +509,18 @@ class MockLLMProvider:
         elif re.search(r"\b(?:how long|duration|how many (?:weeks|months))\b", question, re.I):
             focused = _answer_course_duration(question, sections)
         elif COURSE_LIST_QUESTION.search(question) or COURSE_LIST_WITH_NAMED_ITEMS.search(question):
-            qualified = re.search(r"\b(?:at|in|for|of)\s+(?:the\s+)?\w+", question, re.I)
-            catalog = _course_list(request) if not qualified else None
+            qualifier = re.search(
+                r"\b(?:courses?|programs?)\b.*?\b(?:at|in|for|of)\s+(.+?)[?.!]*$",
+                question, re.I,
+            )
+            catalog_request = request
+            if qualifier:
+                words = set(search_terms(qualifier.group(1)))
+                matching = [item for item in request.evidence if words and words.issubset(
+                    set(search_terms(f"{item.title} {item.content}"))
+                )]
+                catalog_request = replace(request, evidence=matching)
+            catalog = _course_list(catalog_request)
             if catalog is not None:
                 answer, source_ids = catalog
                 return GenerationResult(
